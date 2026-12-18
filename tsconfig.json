@@ -1,0 +1,40 @@
+{
+	"compilerOptions": {
+		// Environment setup & latest features
+		"lib": ["ESNext"],
+		"target": "ESNext",
+		"module": "NodeNext",
+		"moduleDetection": "force",
+		"jsx": "react-jsx",
+		"allowJs": true,
+		"checkJs": true,
+
+		// CommonJS package: hand-written .cjs + index.d.ts, no TS emit.
+		// (Adapted from module-template's bundler-mode config: Preserve/
+		// bundler rejects CommonJS syntax with TS1293, so NodeNext is used.)
+		"moduleResolution": "NodeNext",
+		"verbatimModuleSyntax": true,
+		"noEmit": true,
+
+		// Best practices
+		"strict": true,
+		"skipLibCheck": true,
+		"noFallthroughCasesInSwitch": true,
+		"noUncheckedIndexedAccess": true,
+		"noImplicitOverride": true,
+
+		// Some stricter flags (disabled by default)
+		"noUnusedLocals": false,
+		"noUnusedParameters": false,
+		"noPropertyAccessFromIndexSignature": false,
+		"types": ["node", "bun"],
+
+		"esModuleInterop": true,
+		"forceConsistentCasingInFileNames": true,
+		"resolveJsonModule": true
+	},
+	// eslint.config.ts is tooling loaded via jiti by ESLint; it is formatted
+	// and linted but intentionally outside the shipped-API typecheck scope.
+	"include": ["lib/**/*.cjs", "index.d.ts"],
+	"exclude": ["node_modules", "prebuilds"]
+}

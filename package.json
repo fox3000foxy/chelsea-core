@@ -1,41 +1,66 @@
 {
-  "name": "chelsea-core",
-  "version": "0.1.0",
-  "description": "Node.js binding for the Chelsea Core 48 kHz voice-conversion engine (thin wrapper over the chelsea_audio_* C ABI via a worker-thread N-API addon). Standalone local package; not published (no project license selected yet).",
-  "main": "lib/index.cjs",
-  "types": "index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./index.d.ts",
-      "default": "./lib/index.cjs"
-    }
-  },
-  "scripts": {
-    "test": "node --test test/",
-    "prepack": "node scripts/prepack-audit.cjs",
-    "pack:check": "node scripts/prepack-audit.cjs --check-only"
-  },
-  "engines": {
-    "node": ">=18"
-  },
-  "os": [
-    "linux"
-  ],
-  "cpu": [
-    "x64"
-  ],
-  "libc": [
-    "glibc"
-  ],
-  "files": [
-    "lib/",
-    "index.d.ts",
-    "prebuilds/linux-x64-glibc/"
-  ],
-  "keywords": [
-    "voice-conversion",
-    "audio",
-    "onnx",
-    "n-api"
-  ]
+	"name": "chelsea-core",
+	"version": "0.1.0",
+	"description": "Node.js binding for the Chelsea Core 48 kHz voice-conversion engine (thin wrapper over the chelsea_audio_* C ABI via a worker-thread N-API addon). Standalone local package; not published (no project license selected yet).",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/fox3000foxy/chelsea-core"
+	},
+	"main": "lib/index.cjs",
+	"types": "index.d.ts",
+	"exports": {
+		".": {
+			"types": "./index.d.ts",
+			"default": "./lib/index.cjs"
+		}
+	},
+	"scripts": {
+		"test": "node --test test/",
+		"test:modelfree": "node --test test/loading.test.cjs",
+		"prepack": "node scripts/prepack-audit.cjs",
+		"pack:check": "node scripts/prepack-audit.cjs --check-only",
+		"pack:smoke": "node scripts/pack-smoke.cjs",
+		"typecheck": "tsc --noEmit --project tsconfig.json",
+		"format": "bunx --bun @biomejs/biome format --write lib scripts test index.d.ts eslint.config.ts",
+		"check": "bunx --bun @biomejs/biome check lib scripts test index.d.ts eslint.config.ts",
+		"lint": "eslint lib scripts test index.d.ts eslint.config.ts",
+		"lint:write": "eslint --fix lib scripts test index.d.ts eslint.config.ts",
+		"publish-package": "bash ./scripts/publish-package.sh"
+	},
+	"engines": {
+		"node": ">=18"
+	},
+	"os": [
+		"linux"
+	],
+	"cpu": [
+		"x64"
+	],
+	"libc": [
+		"glibc"
+	],
+	"files": [
+		"lib/",
+		"index.d.ts",
+		"prebuilds/linux-x64-glibc/",
+		"LICENSE-MIT",
+		"CREDITS.md"
+	],
+	"keywords": [
+		"voice-conversion",
+		"audio",
+		"onnx",
+		"n-api"
+	],
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.11",
+		"@eslint/js": "^10.0.1",
+		"@types/bun": "^1.4.5",
+		"@types/node": "^26.6.12",
+		"eslint": "^10.17.0",
+		"globals": "^17.15.0",
+		"jiti": "^2.7.0",
+		"typescript": "^6.0.3",
+		"typescript-eslint": "^8.76.0"
+	}
 }

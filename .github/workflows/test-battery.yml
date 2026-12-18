@@ -1,0 +1,171 @@
+name: Test battery
+
+on:
+  pull_request:
+    branches:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+
+  typecheck:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+
+      - name: Restore dependencies
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+
+      - name: Run typecheck
+        run: bun run typecheck
+
+  lint:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+
+      - name: Restore dependencies
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+
+      - name: Run lint
+        run: bun run lint
+
+  # Model-free checks: the loading test runs without model weights, but
+  # the lifecycle/errors/concurrent/parity tests need CHELSEA_TEST_MODELS.
+  # Those are reported as SKIPPED here — never counted as passed. The
+  # `native` job below builds the engine and runs them for real.
+  tests:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+
+      - name: Restore dependencies
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run model-free tests
+        run: node --test test/loading.test.cjs
+
+  # Reproducible native build: builds libchelsea + the Node addon from
+  # source on a disk temp dir (at most 2 jobs) and runs the model-backed
+  # test suite when CHELSEA_TEST_MODELS is available. Without model
+  # weights the native tests cannot run; this job then fails loudly
+  # instead of pretending skipped tests passed. Provide the public
+  # model pack as a repository secret / artifact to enable full runs.
+  native:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake g++ librubberband-dev
+
+      - name: Prepare local dependencies (bun install)
+        run: bun install --frozen-lockfile
+
+      - name: Build native engine and Node addon
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          cmake -S engine -B "$TMPDIR/chelsea-build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCHELSEA_BUILD_NODE=ON \
+            -DCHELSEA_BUILD_JNI=OFF \
+            -DCHELSEA_BUILD_CLI=OFF
+          cmake --build "$TMPDIR/chelsea-build" -j2 --target chelsea_node test_registry test_istft_synthetic test_audio_dsp
+
+      - name: Run model-free native tests
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          "$TMPDIR/chelsea-build/test_istft_synthetic"
+          "$TMPDIR/chelsea-build/test_audio_dsp"
+
+      - name: Run model-backed Node tests
+        env:
+          CHELSEA_TEST_MODELS: ${{ vars.CHELSEA_TEST_MODELS }}
+          CHELSEA_ADDON: ${{ runner.temp }}/chelsea-build/chelsea_node.node
+        run: |
+          if [ -z "$CHELSEA_TEST_MODELS" ] || [ ! -d "$CHELSEA_TEST_MODELS" ]; then
+            echo "::error::CHELSEA_TEST_MODELS is not set or does not point at a models directory."
+            echo "Model-backed tests would be skipped; refusing to report them as passed."
+            echo "Set the CHELSEA_TEST_MODELS repository variable to a public model pack to run them."
+            exit 1
+          fi
+          node --test test/
+
+  test-battery:
+    needs:
+      - typecheck
+      - lint
+      - tests
+      - native
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test battery passed
+        run: echo "Typecheck, lint, tests and native build succeeded."

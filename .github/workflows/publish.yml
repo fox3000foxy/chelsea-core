@@ -1,0 +1,30 @@
+name: Publish Package
+
+# Chelsea publication is GATED until the license audit in ROADMAP.md is
+# resolved (Rubber Band GPL linkage + model-weight rights). This workflow
+# intentionally does nothing on tag pushes: it always fails closed with
+# instructions. When — and only when — the audit is resolved, remove the
+# gate check below and re-enable `npm publish`. See LICENSE-MIT for the
+# template-derived files and CREDITS.md for Chelsea provenance.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  id-token: write  # Required for OIDC
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Publication gate (license audit unresolved)
+        run: |
+          echo "::error::chelsea-core publication is gated until the license audit is resolved."
+          echo "See ROADMAP.md (dependency licensing audit) and CREDITS.md."
+          echo "No automatic publication happens from this workflow."
+          exit 1
