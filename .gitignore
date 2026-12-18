@@ -1,0 +1,13 @@
+/build*/
+/engine/build*/
+/engine/deps/
+*.onnx
+*.weights
+*.f32
+*.so
+*.dll
+*.dylib
+*.node
+__pycache__/
+.venv/
+node_modules/
