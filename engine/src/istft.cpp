@@ -5,7 +5,7 @@
 #include <cmath>
 #include <complex>
 
-namespace voracle {
+namespace chelsea {
 
 constexpr size_t FFT = 1024;
 constexpr size_t HOP = 256;

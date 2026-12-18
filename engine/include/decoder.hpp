@@ -7,7 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 
-namespace voracle {
+namespace chelsea {
 
 class Decoder {
 public:
@@ -25,7 +25,7 @@ public:
 
     int start_block = [] {
         const char* value =
-            std::getenv("VORACLE_START_BLOCK");
+            std::getenv("CHELSEA_START_BLOCK");
 
         return value
             ? std::clamp(std::atoi(value), 0, 10)
@@ -36,7 +36,7 @@ public:
 
     int crossfade_samples = [] {
         const char* value =
-            std::getenv("VORACLE_CROSSFADE_MS");
+            std::getenv("CHELSEA_CROSSFADE_MS");
 
         double ms = value ? std::atof(value) : 10.0;
 
@@ -175,7 +175,7 @@ public:
 
             auto result = freev.run(feed);
 
-            auto wav = voracle::istft(
+            auto wav = chelsea::istft(
                 result[0].GetTensorData<float>(),
                 result[1].GetTensorData<float>(),
                 frames
@@ -235,7 +235,7 @@ public:
             cursor += n;
         }
 
-        // Historique borné, comme dans Voracle 2.3.
+        // Historique borné (comportement d'origine conservé).
         int64_t keep_from = std::max<int64_t>(
             0,
             static_cast<int64_t>(

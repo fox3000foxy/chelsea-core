@@ -4,7 +4,7 @@
 #include "converter.hpp"
 #include "decoder.hpp"
 
-namespace voracle {
+namespace chelsea {
 
 class Engine {
 public:
@@ -32,7 +32,7 @@ public:
         int threads = 1,
         int steps = 2
     ) :
-        env(ORT_LOGGING_LEVEL_WARNING, "Voracle"),
+        env(ORT_LOGGING_LEVEL_WARNING, "Chelsea"),
         options(make_options(threads)),
         encoder(env, models, options),
         converter(env, models, options, target, steps),

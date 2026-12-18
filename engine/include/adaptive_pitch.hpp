@@ -5,7 +5,7 @@
 #include <cmath>
 #include <deque>
 #include <optional>
-namespace voracle {
+namespace chelsea {
 inline std::vector<float> pitch_resample(const std::vector<float>& x){std::vector<float> y((x.size()*320+440)/441);for(size_t i=0;i<y.size();++i){long t=long(i)*441+4410;long lo=std::max(0L,(t-8820+319)/320);long hi=std::min(long(x.size())-1,t/320);float sum=0;for(long j=lo;j<=hi;++j)sum+=x[j]*pitch_fir[t-j*320];y[i]=sum;}return y;}
 class F0Tracker {
  OnnxModel& model; bool resample; std::vector<float> buffer;

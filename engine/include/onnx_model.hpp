@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <stdexcept>
 
-namespace voracle {
+namespace chelsea {
 
 class OnnxModel {
 public:

@@ -4,7 +4,7 @@
 #include "pocketfft_hdronly.h"
 
 int main() {
-    Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "Voracle");
+    Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "Chelsea");
 
     Ort::SessionOptions options;
     options.SetIntraOpNumThreads(1);

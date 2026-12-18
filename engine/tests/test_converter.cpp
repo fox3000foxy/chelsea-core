@@ -66,7 +66,7 @@ bool compare(
 }
 
 int main() {
-    Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "Voracle");
+    Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "Chelsea");
 
     Ort::SessionOptions options;
     options.SetIntraOpNumThreads(1);
@@ -76,7 +76,7 @@ int main() {
 
     auto target = load("tests/target.bin");
 
-    voracle::Converter converter(
+    chelsea::Converter converter(
         env, "../models", options, target, 2
     );
 

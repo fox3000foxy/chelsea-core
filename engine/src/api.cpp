@@ -1,14 +1,14 @@
-#include "voracle.h"
+#include "chelsea.h"
 #include "engine.hpp"
 
 #include <string>
 #include <exception>
 
-struct voracle_handle {
-    voracle::Engine engine;
+struct chelsea_handle {
+    chelsea::Engine engine;
     std::vector<float> output;
 
-    voracle_handle(
+    chelsea_handle(
         const char* models,
         const float* target,
         int threads,
@@ -47,26 +47,26 @@ static void require(bool valid) {
 
 extern "C" {
 
-const char* voracle_version() {
+const char* chelsea_version() {
     return "2.9.0";
 }
 
-const char* voracle_last_error() {
+const char* chelsea_last_error() {
     return last_error.c_str();
 }
 
-voracle_handle* voracle_create(
+chelsea_handle* chelsea_create(
     const char* models,
     const float* target,
     int threads,
     int steps
 ) {
-    voracle_handle* result = nullptr;
+    chelsea_handle* result = nullptr;
 
     protect([&] {
         require(models && target && threads > 0 && steps > 0);
 
-        result = new voracle_handle(
+        result = new chelsea_handle(
             models, target, threads, steps
         );
     });
@@ -74,12 +74,12 @@ voracle_handle* voracle_create(
     return result;
 }
 
-void voracle_destroy(voracle_handle* handle) {
+void chelsea_destroy(chelsea_handle* handle) {
     delete handle;
 }
 
-int voracle_reset(
-    voracle_handle* handle,
+int chelsea_reset(
+    chelsea_handle* handle,
     uint32_t seed
 ) {
     return protect([&] {
@@ -89,8 +89,8 @@ int voracle_reset(
     });
 }
 
-int voracle_configure(
-    voracle_handle* handle,
+int chelsea_configure(
+    chelsea_handle* handle,
     int steps,
     int past,
     int future
@@ -102,8 +102,8 @@ int voracle_configure(
     });
 }
 
-int voracle_configure_ex(
-    voracle_handle* handle,
+int chelsea_configure_ex(
+    chelsea_handle* handle,
     int steps,
     int past,
     int future,
@@ -118,8 +118,8 @@ int voracle_configure_ex(
     });
 }
 
-int voracle_set_target(
-    voracle_handle* handle,
+int chelsea_set_target(
+    chelsea_handle* handle,
     const float* target
 ) {
     return protect([&] {
@@ -133,8 +133,8 @@ int voracle_set_target(
     });
 }
 
-int voracle_process(
-    voracle_handle* handle,
+int chelsea_process(
+    chelsea_handle* handle,
     const float* input,
     size_t count,
     const float** output,
@@ -158,8 +158,8 @@ int voracle_process(
     });
 }
 
-int voracle_flush(
-    voracle_handle* handle,
+int chelsea_flush(
+    chelsea_handle* handle,
     const float** output,
     size_t* output_count
 ) {

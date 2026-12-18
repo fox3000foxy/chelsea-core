@@ -3,7 +3,7 @@
 #include "engine.hpp"
 #include "adaptive_pitch.hpp"
 #include "pitch_shift.hpp"
-namespace voracle {
+namespace chelsea {
 class AudioPipeline {
  Engine vc; InputFilter filter; NoiseFilter pre,post; Gate gate; PitchShift pitch; std::unique_ptr<AdaptivePitch> adaptive;
 public:

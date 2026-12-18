@@ -25,7 +25,7 @@ std::vector<T> load(const std::string& path) {
 }
 
 int main() {
-    Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "Voracle");
+    Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "Chelsea");
 
     Ort::SessionOptions options;
     options.SetIntraOpNumThreads(1);
@@ -33,7 +33,7 @@ int main() {
     options.SetExecutionMode(ORT_SEQUENTIAL);
     options.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
 
-    voracle::Decoder decoder(
+    chelsea::Decoder decoder(
         env, "../models", options
     );
 

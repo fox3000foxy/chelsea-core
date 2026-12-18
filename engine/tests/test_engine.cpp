@@ -31,7 +31,7 @@ int main() {
     auto noise = load("tests/converter_noise.bin");
     auto ref = load("tests/decoder_reference.bin");
 
-    voracle::Engine engine("../models", target);
+    chelsea::Engine engine("../models", target);
 
     // Warmup.
     std::vector<float> silence(2560, 0);

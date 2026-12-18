@@ -5,7 +5,7 @@
 #include <vector>
 #include <rubberband/rubberband-c.h>
 
-namespace voracle {
+namespace chelsea {
 class PitchShift {
  RubberBandState state=nullptr; unsigned discard=0;
 public:

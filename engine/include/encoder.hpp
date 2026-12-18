@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace voracle {
+namespace chelsea {
 
 class Encoder {
 public:

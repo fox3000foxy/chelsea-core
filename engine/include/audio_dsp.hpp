@@ -1,12 +1,12 @@
 #pragma once
 #include "audio_coefficients.hpp"
-#include "voracle_nr.h"
+#include "chelsea_nr.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
 #include <stdexcept>
 #include <memory>
-namespace voracle {
+namespace chelsea {
 class InputFilter {
  double z[4][2]{}; unsigned phase=0;
 public:

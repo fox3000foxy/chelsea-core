@@ -37,7 +37,7 @@ int main() {
         auto imag = load("tests/imag_" + suffix);
         auto ref = load("tests/reference_" + suffix);
 
-        auto out = voracle::istft(
+        auto out = chelsea::istft(
             real.data(), imag.data(), n
         );
 
@@ -68,7 +68,7 @@ int main() {
         auto start = std::chrono::steady_clock::now();
 
         for (int i = 0; i < runs; ++i)
-            out = voracle::istft(
+            out = chelsea::istft(
                 real.data(), imag.data(), n
             );
 
