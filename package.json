@@ -1,0 +1,41 @@
+{
+  "name": "chelsea-core",
+  "version": "0.1.0",
+  "description": "Node.js binding for the Chelsea Core 48 kHz voice-conversion engine (thin wrapper over the chelsea_audio_* C ABI via a worker-thread N-API addon). Standalone local package; not published (no project license selected yet).",
+  "main": "lib/index.cjs",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./lib/index.cjs"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "prepack": "node scripts/prepack-audit.cjs",
+    "pack:check": "node scripts/prepack-audit.cjs --check-only"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "libc": [
+    "glibc"
+  ],
+  "files": [
+    "lib/",
+    "index.d.ts",
+    "prebuilds/linux-x64-glibc/"
+  ],
+  "keywords": [
+    "voice-conversion",
+    "audio",
+    "onnx",
+    "n-api"
+  ]
+}

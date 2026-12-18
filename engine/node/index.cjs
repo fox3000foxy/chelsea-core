@@ -1,8 +1,24 @@
-const {Worker}=require('node:worker_threads');const path=require('node:path');
-class Chelsea {
- constructor(addon){this.worker=new Worker(path.join(__dirname,'worker.cjs'),{workerData:{addon:path.resolve(addon)}});this.pending=new Map();this.id=0;this.closed=false;this.worker.on('message',({id,result,error})=>{const p=this.pending.get(id);if(!p)return;this.pending.delete(id);error?p.reject(Error(error)):p.resolve(result);});const fail=e=>{this.closed=true;for(const p of this.pending.values())p.reject(e);this.pending.clear();};this.worker.on('error',fail);this.worker.on('exit',code=>fail(Error('Worker exited: '+code)));}
- static async create(addon,models,target){const v=new Chelsea(addon);try{await v.call('create',path.resolve(models),target);return v;}catch(e){await v.worker.terminate();throw e;}}
- call(op,...args){if(this.closed)return Promise.reject(Error('Closed engine'));return new Promise((resolve,reject)=>{const id=++this.id;this.pending.set(id,{resolve,reject});try{this.worker.postMessage({id,op,args});}catch(e){this.pending.delete(id);reject(e);}});}
- process(x){return this.call('process',x);} finish(){return this.call('finish');} reset(){return this.call('reset');} target(t){return this.call('target',t);} configure(c={}){return this.call('configure',c.steps??2,c.past??8,c.future??4,c.pitch??0,c.pre??true,c.post??true,c.vc??true,c.preStrength??1,c.postStrength??1);} adaptive(model){return this.call('adaptive',model??'');} registerEmbedding(name,values,overwrite=false){return this.call('registerEmbedding',name,values,overwrite);} embeddingExists(name){return this.call('embeddingExists',name);} embeddingCount(){return this.call('embeddingCount');} embeddingList(){return this.call('embeddingList');} getEmbedding(name){return this.call('getEmbedding',name);} selectedEmbedding(){return this.call('selectedEmbedding');} removeEmbedding(name){return this.call('removeEmbedding',name);} selectEmbedding(name){return this.call('selectEmbedding',name);} async close(){if(this.closed)return;try{await this.call('close');}finally{this.closed=true;await this.worker.terminate();}}
+'use strict';
+
+/**
+ * Compatibility shim: the standalone npm package (`chelsea-core`, in
+ * `../../lib/index.cjs`) supersedes this file. The legacy smoke scripts
+ * in this directory call `Chelsea.create(addonPath, models, target)`;
+ * that signature is preserved here by delegating to the package API.
+ * New code should `require('chelsea-core')` (or the repo package root).
+ */
+
+const pkg = require('../../lib/index.cjs');
+
+class Chelsea extends pkg.Chelsea {
+  /** Legacy signature: create(addonPath, models, target). */
+  static async create(addonOrModels, modelsOrTarget, target) {
+    if (typeof addonOrModels === 'string' && addonOrModels.endsWith('.node')) {
+      return super.create(modelsOrTarget, target, { addon: addonOrModels });
+    }
+    // Package signature: create(models, target, options).
+    return super.create(addonOrModels, modelsOrTarget, target);
+  }
 }
-module.exports={Chelsea};
+
+module.exports = { Chelsea, ChelseaSync: pkg.ChelseaSync, ChelseaError: pkg.ChelseaError };

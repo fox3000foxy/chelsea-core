@@ -5,8 +5,9 @@
 - [ ] Separate streaming inference, DSP and optional audio effects.
 - [x] Define a versioned Chelsea C ABI with explicit ownership, errors, lifecycle and thread-safety contracts (ABI v1, 2026-12-18 phase 2 — see "Phase 2" below).
 - [x] Rename Voracle → Chelsea (project, library, C ABI, headers, CLI, Node module, CMake options, env vars, C++ namespace) with behavior unchanged and exported-symbol comparison (2026-12-18).
-- [ ] Provide installable CMake targets and shared libraries for Linux (done, verified), Windows and Android (untested; JNI bridge validated on host JVM only, no NDK here).
-- [x] Validate existing Node.js binding against the renamed ABI (smoke PASS, 91200 samples); Python and Kotlin/JNI bindings added in phase 2 (host-JVM validated; Kotlin uncompiled, no kotlinc/NDK).
+- [ ] Provide installable CMake targets and shared libraries for Linux (done, verified), Windows and Android (untested; JNI bridge + Kotlin source now compiled/run on host JVM, but Android native build blocked — see Phase 3).
+- [x] Validate existing Node.js binding against the renamed ABI (smoke PASS, 91200 samples); Python and Kotlin/JNI bindings added in phase 2 (host-JVM validated; Kotlin source compiled + run on host JVM in phase 3).
+- [x] Turn the Node N-API binding into a usable standalone local npm package `chelsea-core` without publishing (phase 3, 2026-12-18 — see below).
 - [x] Add binding parity tests and minimal integration examples (test_registry / test_parity.py / registry_smoke.cjs / JNI host harness, all PASS 91200; streaming benchmarks still TODO).
 - [ ] Evaluate FreeV and additional inference backends without coupling the public API to MeanVC2.
 - [ ] Publish versioned packages after CI and license review.
@@ -41,6 +42,15 @@
 - **Platform limits:** no `kotlinc`, no Android NDK/SDK on this host — Kotlin source uncompiled, JNI validated on desktop JVM only; Android/Windows untested; CLI still unbuilt (no `sndfile.h`). Nothing skipped is claimed as passed.
 - **Not done (by design):** no license chosen, no commit/push/publish, no Fortune/Flamingo copied or exposed, no other repo modified.
 
+## Phase 3 pass (2026-12-18)
+
+- **npm package:** standalone local `chelsea-core` (v0.1.0) at the repo root — no publication, no license chosen (`package.json` declares none; `prepack` audit fails if one ever appears). Zero runtime dependencies. `main`: `lib/index.cjs`; types: `index.d.ts` (strict-typechecked against a consumer sample); `exports` maps `.` to types+default. `engines.node >=18`, `os/cpu/libc` = linux/x64/glibc.
+- **APIs:** `Chelsea` (async, worker-thread, FIFO-serialized per handle) and `ChelseaSync` (direct serialized native calls) over the existing `chelsea_node.node` addon — native inference unchanged. Both expose `process` (960 samples @ 48 kHz) / `finish` / `reset` / `configure` / `adaptive` / `setTarget`(+`target` alias) and full registry parity (`registerEmbedding/embeddingExists/embeddingCount/embeddingList/getEmbedding/selectedEmbedding/removeEmbedding/selectEmbedding`). Lifecycle: idempotent `close()`; calls after close fail `INVALID_STATE` (`-2`) without touching native state; async `close()` drains the queue first. Errors: `ChelseaError` with numeric `code` mirroring `CHELSEA_ERR_*` + `errorName`; JS-side validation (frame size, finite, options) uses the same codes. Addon also exports `embeddingDim()`/`abiVersion()` (additive; JS falls back to 256 / ABI 1.0.0 for older addons).
+- **Loading:** explicit `options.addon` / `$CHELSEA_ADDON` must exist (hard error naming the path); otherwise `prebuilds/linux-x64-glibc/chelsea_node.node`, `prebuilds/<platform>-<arch>/…`, `build/Release/…`, package root. Only Linux `x64/glibc` is prebuilt; **no prebuilt Windows/Android binaries exist or are claimed** (Windows/macOS build-from-source; Android uses Kotlin/JNI). Staged prebuild (gitignored): `chelsea_node.node` + `libchelsea.so.2` + `libonnxruntime.so.1` + providers, `$ORIGIN`-linked. Legacy `engine/node/` smokes kept working via a compat shim (`engine/node/index.cjs` delegates to the package; `engine/node/worker.cjs` removed — superseded by `lib/worker.cjs`).
+- **Validation (actual, `-j2`, disk `TMPDIR`, public `.onnx` symlinks, synthetic embeddings only):** `npm test` 20/20 PASS (lifecycle incl. close-during-in-flight, error paths, concurrent-vs-sync equality, async/sync registry parity, loading); legacy smokes PASS `91200` via shim; `index.d.ts` strict `tsc` consumer PASS; `npm pack` + `scripts/pack-smoke.cjs` PASS — tarball 10 files audited (no weights/private/symlink/caches; prebuild limited to the 4 reviewed binaries), offline `npm install` of the tarball + inference smoke PASS. `scripts/prepack-audit.cjs` runs on `prepack` and as `npm run pack:check`.
+- **Kotlin/Android (corrected):** an Android SDK **does** exist here (`/partitions/donnees/sdk/android-sdk`: NDK 27.0/27.1, platform android-36, build-tools 36.0.0; the `ANDROID_SDK_ROOT=/opt/android-sdk` env var is stale). With `kotlin-compiler-embeddable` 2.2.10 from `~/.gradle` cache (no standalone `kotlinc`), `engine/kotlin/ChelseaAudio.kt` **compiles** (exit 0) and the compiled classes **run on the host JVM** against `libchelsea_jni` (process/finish/close-throws PASS). This is host-JVM validation, **not** Android: an NDK-toolchain CMake configure for arm64-v8a fails at `find_library(rubberband)` (no Android Rubber Band), and `engine/deps/ort132` contains Linux x86_64 ONNX Runtime only. Android native libs/APK remain blocked (needs Android ORT + Rubber Band builds); nothing Android is claimed as built.
+- **Not done (by design):** no license chosen, no commit/push/publish, no Windows/Android prebuilds claimed, no weights/Flamingo/Fortune copied or exposed, no other repo modified.
+
 ## Dependency licensing audit (partial, 2026-12-18)
 
 | Dependency | License evidence | Status |
@@ -57,6 +67,7 @@
 
 - Missing test fixtures: `tests/*.bin` (`encoder_input`, `target`, `converter_*`, `decoder_reference`, `real_/imag_/reference_*`) exist nowhere locally — the five fixture tests cannot pass yet (still abort, exit 134, verified phase 2). ISTFT coverage recovered synthetically (`test_istft_synthetic`); the other four still need regenerated synthetic/public fixtures or private history (do not commit private embeddings).
 - `libsndfile1-dev` absent → `chelsea-cli` not built/validated on this machine.
-- Windows/Android builds untested; `rnnoise` on Windows is built from source in CMake (untested here).
+- Windows/Android builds untested (no Windows prebuilds exist; Android: NDK present but configure blocked on Rubber Band/ORT — see Phase 3); `rnnoise` on Windows is built from source in CMake (untested here).
+- `chelsea-core` npm package is local-only and unpublished (no license selected; Rubber Band GPL + model-weight rights unresolved — see audit table). Linux x86_64 prebuild is staged locally and gitignored; other platforms must build from source.
 - Server (`CHELSEA_BUILD_SERVER`, OFF) references external Boost.Beast/JSON headers and studio assets not in this repo — untested, likely stale.
 - Project license undecided; Rubber Band GPL linkage and model-weight rights must be resolved before any publication.
