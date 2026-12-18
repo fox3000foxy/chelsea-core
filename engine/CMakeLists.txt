@@ -187,3 +187,24 @@ if(CHELSEA_BUILD_NODE)
   endif()
   set_target_properties(chelsea_node PROPERTIES PREFIX "" SUFFIX ".node" BUILD_RPATH "$ORIGIN")
 endif()
+
+# JNI bridge for the Kotlin/Android binding (kotlin/JNI_ChelseaAudio.cpp).
+# Desktop JVM builds need JAVA_HOME (jni.h); Android builds need the NDK
+# toolchain and are not exercised by this option on a host without an NDK.
+option(CHELSEA_BUILD_JNI "Build JNI bridge library" OFF)
+if(CHELSEA_BUILD_JNI)
+  find_package(JNI REQUIRED)
+  add_library(chelsea_jni SHARED kotlin/JNI_ChelseaAudio.cpp)
+  target_include_directories(chelsea_jni PRIVATE include ${JNI_INCLUDE_DIRS})
+  target_link_libraries(chelsea_jni PRIVATE chelsea)
+  set_target_properties(chelsea_jni PROPERTIES BUILD_RPATH "$ORIGIN")
+endif()
+
+# C ABI registry/validation test (synthetic embeddings + public models).
+add_executable(test_registry tests/test_registry.c)
+target_link_libraries(test_registry PRIVATE chelsea)
+install(TARGETS test_registry RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+# Synthetic ISTFT round-trip (no fixture files required).
+add_executable(test_istft_synthetic tests/test_istft_synthetic.cpp)
+target_link_libraries(test_istft_synthetic PRIVATE chelsea_dsp)
