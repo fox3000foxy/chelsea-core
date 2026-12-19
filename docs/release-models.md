@@ -16,7 +16,7 @@ node scripts/audit-models.cjs        # all five SHA-256/size pins must match
 npm run pack:check                   # license/platform/no-.onnx gate
 ```
 
-If `models/*.onnx` are absent, stage them first — all five download
+If `models/*.onnx` are absent, stage them first - all five download
 from the `models-v1` release, SHA-256-verified against the catalog
 pins (including `freev.onnx`; the old local-only `FREEV_ONNX_SRC`
 staging requirement is gone, though the override is still honoured
@@ -29,9 +29,9 @@ node scripts/audit-models.cjs
 
 ## 2. Create the dedicated models release and upload the five assets
 
-**Already done (2026-12-19) — do not re-run.** The commands below are
+**Already done (2026-12-19) - do not re-run.** The commands below are
 kept as the historical record of how the release was created. Asset
-names match `models/catalog.json` exactly — the downloader builds
+names match `models/catalog.json` exactly - the downloader builds
 `<baseUrl>/<file>` URLs from them.
 
 ```sh
@@ -68,18 +68,20 @@ node -e "const {ChelseaSync, loadBuiltinEmbedding} = require('./lib/index.cjs');
 # Expect: download progress on stderr (TTY only), models under
 # $XDG_CACHE_HOME/chelsea-core/models-v1/, finite: true.
 # Offline reuse check: repeat with CHELSEA_MODELS_BASE_URL=http://127.0.0.1:1/models-v1
-# — it must still succeed without network.
+# - it must still succeed without network.
 ```
 
 ## 5. Publish npm 0.1.1 (deliberate manual step, CI only)
 
 Publishing never happens from a developer machine. The release script
-only validates the exact commit, creates the annotated tag, creates
-the GitHub release, and prints the dispatch commands. The publish
-workflow then assembles the six tarballs from the CI artifacts of an
-explicitly selected native-distribution source run and publishes
-them via OIDC trusted publishing with no npm token. The five
-platform packages publish first and the main package publishes last.
+validates the exact commit, creates the annotated tag embedding the
+verified source metadata, creates the GitHub release with the same
+metadata, and the release published event then triggers the publish
+workflow automatically. The publish workflow assembles the six
+tarballs from the CI artifacts of an explicitly selected
+native-distribution source run and publishes them via OIDC trusted
+publishing with no npm token. The five platform packages publish
+first and the main package publishes last.
 
 For 0.1.1 the five native prebuilds are reused from successful run
 50512867211 at cafbd227ca6ea5c0f5a02bab14fd46135e5b1b1d without
@@ -112,14 +114,29 @@ CHELSEA_MODELS_SILENT=1 node scripts/pack-smoke.cjs   # pack, install and infere
 # packages (see blockers below):
 CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package -- --source-run-id 50512867211
 
-# That pushes tag v0.1.1 and creates GitHub release v0.1.1. Then
-# rehearse in CI, listen to the validation renders, and only then
-# dispatch the real publish from the tag ref:
-gh workflow run publish.yml --ref v0.1.1 -f confirm=dry-run -f dry_run=true -f source_run_id=50512867211
-gh workflow run publish.yml --ref v0.1.1 -f confirm=publish -f dry_run=false -f source_run_id=50512867211
+# That pushes the annotated tag v0.1.1 (embedding source_run_id,
+# source_sha and release_sha) and creates GitHub release v0.1.1 with
+# the same metadata. Creating the release triggers Publish Package
+# automatically through its release published event: exact-commit
+# verification uses the remote peeled tag target (git ls-remote,
+# never git fetch --tags, which fails after checkout force-updates
+# the local tag ref), native artifacts are reused from the verified
+# source run, and no extra manual publish command is needed. A rerun
+# after a partial publish skips only packages whose registry tarball
+# SHA-256 matches the assembled tarball; anything else fails closed.
+#
+# Manual dispatch from main remains for dry-run rehearsal and for
+# recovery of the already published v0.1.1 release (whose tag
+# annotation predates the metadata lines and whose release event
+# cannot retrigger). Dispatch from main so the workflow file comes
+# from main, and name the existing tag explicitly; the tagged tree
+# is checked out and verified, and the tag/release are not moved:
+gh workflow run publish.yml --ref main -f confirm=dry-run -f dry_run=true -f source_run_id=50512867211
+gh workflow run publish.yml --ref main -f confirm=publish -f dry_run=false -f source_run_id=50512867211 -f release_tag=v0.1.1 -f expected_sha=c60eb02f164dcf8f8ee72090a0f15c8510cfcec5
 
 # Equivalent without gh: GitHub Actions, Publish Package workflow,
-# run workflow from tag v0.1.1, confirm=publish, dry_run=false.
+# run workflow from main, confirm=publish, dry_run=false,
+# release_tag=v0.1.1.
 ```
 
 There is no direct `npm publish` path for 0.1.1. A local publish
@@ -139,7 +156,7 @@ node -e "const {Chelsea, loadBuiltinEmbedding} = require('chelsea-core'); (async
 
 ## Remaining blockers / known gaps (decide before or at publish)
 
-1. **Real `models-v1` download**: resolved — the release exists and
+1. **Real `models-v1` download**: resolved - the release exists and
    all five assets match the catalog pins on actual download
    (2026-12-19); CI stages them with `scripts/fetch-models.sh`.
 2. **ORT binary provenance**: the staged local `libonnxruntime.so.1`
@@ -153,7 +170,7 @@ node -e "const {Chelsea, loadBuiltinEmbedding} = require('chelsea-core'); (async
    prebuild staged from the legacy tree must not be described as
    pinned-upstream.
 3. **RNNoise legacy `.a` vs from-source acoustics differ** (37.4%
-   pitch-0 RMSΔ) — validated Linux acoustics use the legacy archive;
+   pitch-0 RMSΔ) - validated Linux acoustics use the legacy archive;
    unresolved (see `docs/distribution.md`).
 4. **Platform scope (0.1.1)**: five desktop platform packages ship
    as optionalDependencies of the main package (linux-x64-glibc,

@@ -4,12 +4,20 @@
 #
 # Chelsea release flow for 0.1.1 (multiplatform npm layout):
 #   * this script NEVER runs npm publish locally. It validates the exact
-#     commit, creates and pushes the single annotated tag v<version>,
-#     creates the GitHub release for that tag, and prints the exact
-#     publish.yml dispatch commands. Publishing itself happens only in
-#     GitHub Actions via OIDC trusted publishing (no npm token), from
-#     tarballs assembled in CI from the native-distribution artifacts
-#     of an explicitly selected source run (scripts/assemble-release.cjs).
+#     commit, creates and pushes the single annotated tag v<version>
+#     embedding source_run_id, source_sha and release_sha, then creates
+#     the GitHub release for that tag with the same metadata in its
+#     body. The release published event then triggers publish.yml
+#     automatically: no extra manual publish command in the normal
+#     flow, no native recompilation, and no separate dry-run workflow.
+#     Publishing itself happens only in GitHub Actions via OIDC trusted
+#     publishing (no npm token), from tarballs assembled in CI from the
+#     native-distribution artifacts of an explicitly selected source
+#     run (scripts/assemble-release.cjs). Manual dispatch from main
+#     with an explicit release_tag remains available for dry-run
+#     rehearsal and for recovery of releases whose tag annotation
+#     predates the metadata lines above; the workflow fails closed
+#     whenever the metadata is missing or inconsistent.
 #   * the source run is explicit, never implicit: pass --source-run-id
 #     (or CHELSEA_SOURCE_RUN_ID) for a successful native-distribution
 #     run. scripts/verify-native-reuse.cjs fails closed unless that
@@ -250,25 +258,38 @@ if [[ "$DRY_RUN" == "1" ]]; then
   echo "Dry run OK: clean tree, contract and pack audit pass, tag ${TAG} is free,"
   echo "npm versions are free (or flagged above), nothing was created or published."
   echo ""
-  echo "Exact commands to perform the real release after listening validation:"
+  echo "Exact command to perform the real release after listening validation:"
   echo "  CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package -- --source-run-id ${SOURCE_RUN_ID_EFFECTIVE:-<source-run-id>}"
-  echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=dry-run -f dry_run=true ${SOURCE_DISPATCH_ARGS}"
-  echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=publish -f dry_run=false ${SOURCE_DISPATCH_ARGS}"
+  echo "That creates the annotated tag (embedding source_run_id, source_sha and"
+  echo "release_sha) and the GitHub release with the same metadata; the release"
+  echo "published event then triggers publish.yml automatically. No extra manual"
+  echo "publish command is needed in the normal flow."
+  echo ""
+  echo "Optional pre-tag CI rehearsal (dry run only, dispatch from main):"
+  echo "  gh workflow run publish.yml --ref main -f confirm=dry-run -f dry_run=true ${SOURCE_DISPATCH_ARGS}"
+  echo "Recovery after the tag exists (dispatch from main, explicit tag checkout):"
+  echo "  gh workflow run publish.yml --ref main -f confirm=publish -f dry_run=false ${SOURCE_DISPATCH_ARGS} -f release_tag=${TAG}"
   exit 0
 fi
 
-git tag -a "${TAG}" -m "Release ${TAG}"
+TAG_MESSAGE="$(printf 'Release %s\n\nsource_run_id: %s\nsource_sha: %s\nrelease_sha: %s\n' "${TAG}" "${SOURCE_RUN_ID_EFFECTIVE}" "${SOURCE_SHA_EFFECTIVE}" "${HEAD_SHA}")"
+git tag -a "${TAG}" -m "${TAG_MESSAGE}"
 git push origin "${TAG}"
-echo "Tag ${TAG} pushed for commit ${HEAD_SHA}."
+echo "Tag ${TAG} pushed for commit ${HEAD_SHA} (annotated; source run ${SOURCE_RUN_ID_EFFECTIVE} at ${SOURCE_SHA_EFFECTIVE})."
 
-if gh release create "${TAG}" --title "${TAG}" --generate-notes; then
-  echo "GitHub release ${TAG} created."
+RELEASE_NOTES="$(printf 'Release %s\n\nAutomated npm publication is triggered by the release published event from the verified metadata below (the annotated tag carries the same values). Source run %s at %s is reused without recompilation; see docs/release-models.md.\n\nsource_run_id: %s\nsource_sha: %s\nrelease_sha: %s\n' "${TAG}" "${SOURCE_RUN_ID_EFFECTIVE}" "${SOURCE_SHA_EFFECTIVE}" "${SOURCE_RUN_ID_EFFECTIVE}" "${SOURCE_SHA_EFFECTIVE}" "${HEAD_SHA}")"
+if gh release create "${TAG}" --title "${TAG}" --notes "${RELEASE_NOTES}"; then
+  echo "GitHub release ${TAG} created; Publish Package should start automatically from the release published event."
 else
   echo "Warning: GitHub release creation failed after the tag push." >&2
-  echo "Create it manually, then dispatch the publish workflow (below)." >&2
+  echo "Create it manually WITH the source_run_id, source_sha and release_sha lines above, or recover by dispatching from main (below). Automatic publish fails closed without that metadata." >&2
 fi
 
 echo ""
-echo "Done. This script never publishes to npm. Publish from CI with OIDC:"
-echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=dry-run -f dry_run=true ${SOURCE_DISPATCH_ARGS}"
-echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=publish -f dry_run=false ${SOURCE_DISPATCH_ARGS}"
+echo "Done. This script never publishes to npm locally."
+echo "Normal flow needs no extra manual command: the release published event above"
+echo "triggers publish.yml (OIDC trusted publishing, exact-commit and native-reuse"
+echo "verification in CI, main package published last)."
+echo "Recovery or rehearsal only (dispatch from main; explicit existing tag checkout):"
+echo "  gh workflow run publish.yml --ref main -f confirm=dry-run -f dry_run=true ${SOURCE_DISPATCH_ARGS} -f release_tag=${TAG}"
+echo "  gh workflow run publish.yml --ref main -f confirm=publish -f dry_run=false ${SOURCE_DISPATCH_ARGS} -f release_tag=${TAG}"

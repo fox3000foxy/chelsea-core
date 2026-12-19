@@ -1,17 +1,47 @@
 name: Publish Package
 
-# Chelsea 0.1.1 multiplatform npm release, manual only. Pushing a tag
-# never publishes by itself: scripts/publish-package.sh creates the
-# annotated v<version> tag and this workflow must then be dispatched
-# explicitly from that tag ref:
+# Chelsea multiplatform npm release. Normal flow is automatic:
+# scripts/publish-package.sh (behind its CHELSEA_PUBLISH_GATE gate)
+# creates the annotated v<version> tag embedding source_run_id,
+# source_sha and release_sha, then creates the GitHub release with
+# the same metadata in its body. The release published event below
+# triggers this workflow with no extra manual publish command, no
+# native recompilation, and no separate dry-run workflow. Pushing a
+# tag alone still never publishes: only the published release (or an
+# explicit manual dispatch) starts a run, and every run fails closed
+# unless the exact-commit and native-reuse checks below pass.
 #
-#   gh workflow run publish.yml --ref v0.1.1 -f confirm=dry-run -f dry_run=true -f source_run_id=50512867211
-#   gh workflow run publish.yml --ref v0.1.1 -f confirm=publish -f dry_run=false -f source_run_id=50512867211
+# Manual dispatch is retained for dry-run rehearsal and recovery.
+# Dispatch from main and name the existing tag explicitly, so the
+# workflow file comes from main while the tree checked out and
+# published is the exact tagged commit (the existing v0.1.1 tag and
+# release are never moved or deleted by this recovery path):
+#
+#   gh workflow run publish.yml --ref main -f confirm=dry-run -f dry_run=true -f source_run_id=50512867211
+#   gh workflow run publish.yml --ref main -f confirm=publish -f dry_run=false -f source_run_id=50512867211 -f release_tag=v0.1.1 -f expected_sha=c60eb02f164dcf8f8ee72090a0f15c8510cfcec5
+#
+# The already published v0.1.1 release cannot retrigger the release
+# event, and its tag annotation predates the source metadata lines,
+# so it is recovered only through the manual dispatch above with the
+# source run supplied explicitly as an input.
+#
+# Why the exact-commit check uses git ls-remote: when a run starts
+# from a tag ref, actions/checkout force-updates the local
+# refs/tags/<tag> ref from the annotated tag object to the tagged
+# commit. A later bare "git fetch --tags" then fails with "would
+# clobber existing tag" because the remote annotated ref differs
+# from that local lightweight ref; under the default bash -e shell
+# with --quiet that exits 1 with no output at all (run 50518592241,
+# reproduced locally). This workflow therefore never runs
+# git fetch --tags. It verifies the remote peeled tag target
+# (refs/tags/<tag>^{}) with ls-remote, which does not mutate local
+# refs, and requires it to equal HEAD in publish mode.
 #
 # Assembly is reproducible and records both commits:
-#   1. checkout the dispatched release commit and verify that the
-#      v<version> tag points at it (publish mode; dry-run only warns
-#      so the flow can be rehearsed before tagging);
+#   1. checkout the release commit (release tag, recovery release_tag
+#      input, or dispatched ref) and verify the remote annotated
+#      tag peels to exactly HEAD (publish mode; a manual dry run
+#      only warns so the flow can be rehearsed before tagging);
 #   2. verify the explicitly selected source run with
 #      scripts/verify-native-reuse.cjs (correct workflow, completed
 #      success, headSha matches the source SHA, source is the release
@@ -33,7 +63,11 @@ name: Publish Package
 #      the main tarball may contain no native binaries;
 #   4. publish the five platform packages first and the main package
 #      last, so the main package never becomes installable before the
-#      exact-version optionalDependencies it names exist.
+#      exact-version optionalDependencies it names exist. A rerun
+#      after a partial publish is safe: a package that already exists
+#      on npm is skipped only when the registry tarball download hashes
+#      to the assembled tarball SHA-256 in manifest.json; any other
+#      existing tarball fails closed and is never overwritten.
 #
 # Publishing uses npm OIDC trusted publishing only: id-token: write,
 # actions/setup-node with the npm registry URL, npm 11.5.1 or newer,
@@ -45,6 +79,13 @@ name: Publish Package
 # fox3000foxy (LICENSE); model weights keep their own licenses.
 
 on:
+  # Automatic normal flow: scripts/publish-package.sh creates the
+  # GitHub release, and its published event starts this workflow.
+  # The resolve step requires verified source metadata in the
+  # annotated tag and/or release body and fails closed without it.
+  release:
+    types: [published]
+  # Manual dry-run rehearsal and recovery only (see header).
   workflow_dispatch:
     inputs:
       confirm:
@@ -66,6 +107,22 @@ on:
         required: false
         default: ""
         type: string
+      release_tag:
+        description: "Existing release tag to check out explicitly (recovery dispatch from main); leave empty for the dispatched ref"
+        required: false
+        default: ""
+        type: string
+      expected_sha:
+        description: "Optional exact commit the checked-out tag must peel to (verified when set)"
+        required: false
+        default: ""
+        type: string
+
+# One publish at a time: a recovery dispatch queues behind an
+# automatic run instead of racing it to the registry.
+concurrency:
+  group: chelsea-publish
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -78,21 +135,38 @@ jobs:
       contents: read
       actions: read
     outputs:
-      version: ${{ steps.meta.outputs.version }}
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
       source_sha: ${{ steps.verify.outputs.source_sha }}
       source_run_id: ${{ steps.verify.outputs.source_run_id }}
       release_sha: ${{ steps.verify.outputs.release_sha }}
       native_fingerprint: ${{ steps.verify.outputs.native_fingerprint }}
     steps:
+      # Release event: check out the release tag. Recovery dispatch:
+      # check out release_tag explicitly (workflow file still comes
+      # from the dispatched main ref, the tree is the exact tag tree).
+      # Plain dispatch: empty ref keeps the dispatched ref behaviour.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.release_tag || github.event.release.tag_name }}
           fetch-depth: 0
 
-      - name: Require explicit confirmation
+      - name: Require explicit confirmation (manual dispatch only)
         env:
+          EVENT_NAME: ${{ github.event_name }}
           CONFIRM: ${{ inputs.confirm }}
+          # Manual runs execute this step before the resolve step, so
+          # the dispatch input is authoritative here. Release events
+          # exit below before this value is read; the resolve step
+          # recomputes the effective dry_run and downstream steps use
+          # that output instead.
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          if [ "$EVENT_NAME" = "release" ]; then
+            echo "Release published event: automatic publish is authorised by the publish-package gate; the resolve step verifies the annotated tag, release metadata and exact commit before anything is assembled or published, and fails closed on any mismatch. Release events never run as dry runs."
+            exit 0
+          fi
           if [ "$DRY_RUN" = "true" ]; then
             if [ "$CONFIRM" != "dry-run" ]; then
               echo "::error::Dry-run mode requires the 'confirm' input set to: dry-run"
@@ -120,57 +194,157 @@ jobs:
           node -e "const [a,b]=require('child_process').execSync('npm --version',{encoding:'utf8'}).trim().split('.').map(Number); if(!(a>11||(a===11&&b>=5))) { console.error('::error::npm 11.5.1 or newer is required for OIDC trusted publishing'); process.exit(1); }"
           echo "npm version OK for trusted publishing (no npm token is set anywhere in this workflow)."
 
-      - name: Verify exact commit, version contract and pack audit
-        id: meta
+      # Resolve effective parameters for both triggers, then verify
+      # the exact commit without mutating local tag refs. Never run
+      # git fetch --tags here: actions/checkout force-updates the
+      # local tag ref to the tagged commit, so fetching tags fails
+      # with "would clobber existing tag" and, under bash -e with
+      # --quiet, exits 1 silently (run 50518592241). ls-remote reads
+      # the remote refs directly and cannot clobber anything. Every
+      # failure path in this step prints a ::error:: line first.
+      - name: Resolve release parameters and verify exact commit
+        id: resolve
         env:
-          DRY_RUN: ${{ inputs.dry_run }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          INPUT_SOURCE_SHA: ${{ inputs.source_sha }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_EXPECTED_SHA: ${{ inputs.expected_sha }}
+          RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+          RELEASE_DRAFT: ${{ github.event.release.draft }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="$(node -p "require('./package.json').version")"
-          TAG="v${VERSION}"
-          HEAD_SHA="$(git rev-parse HEAD)"
-          echo "version=$VERSION tag=$TAG commit=$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          git fetch --tags --quiet
-          TAG_SHA="$(git rev-list -n 1 "$TAG" 2>/dev/null || true)"
-          if [ "$DRY_RUN" = "true" ]; then
-            if [ -z "$TAG_SHA" ] || [ "$TAG_SHA" != "$HEAD_SHA" ]; then
-              echo "::warning::Dry run: tag $TAG does not point at $HEAD_SHA yet (tag sha: ${TAG_SHA:-none}). Publish mode requires an exact match."
+          fail() { echo "::error::$1"; exit 1; }
+          VERSION="$(node -p "require('./package.json').version" 2>/dev/null)" || fail "cannot read package.json version in the checked-out tree."
+          [ -n "$VERSION" ] || fail "package.json version is empty."
+          HEAD_SHA="$(git rev-parse HEAD 2>/dev/null)" || fail "cannot resolve HEAD in the checked-out tree."
+          echo "event=${EVENT_NAME} version=${VERSION} commit=${HEAD_SHA}"
+          if [ "$EVENT_NAME" = "release" ]; then
+            TAG="${RELEASE_TAG_NAME:-}"
+            [ -n "$TAG" ] || fail "release event tag_name is empty; refusing to publish."
+            [ "${RELEASE_DRAFT:-false}" != "true" ] || fail "release ${TAG} is a draft; refusing to publish."
+            [ "${RELEASE_PRERELEASE:-false}" != "true" ] || fail "release ${TAG} is a prerelease; refusing a real publish. Mark it as a full release first."
+          elif [ -n "${INPUT_RELEASE_TAG:-}" ]; then
+            TAG="$INPUT_RELEASE_TAG"
+          else
+            TAG="v${VERSION}"
+          fi
+          [ "$TAG" = "v${VERSION}" ] || fail "tag ${TAG} does not match package.json version ${VERSION} (expected v${VERSION}); refusing."
+          EFFECTIVE_DRY_RUN="false"
+          SOURCE_RUN_ID="${INPUT_SOURCE_RUN_ID:-}"
+          SOURCE_SHA="${INPUT_SOURCE_SHA:-}"
+          if [ "$EVENT_NAME" = "release" ]; then
+            EFFECTIVE_DRY_RUN="false"
+            TAG_OBJ_TYPE="$(gh api "repos/${REPO}/git/ref/tags/${TAG}" --jq '.object.type' 2>/dev/null)" || fail "cannot read refs/tags/${TAG} through the GitHub API; refusing automatic publish."
+            [ "$TAG_OBJ_TYPE" = "tag" ] || fail "tag ${TAG} is not an annotated tag (object type: ${TAG_OBJ_TYPE:-unknown}); refusing automatic publish."
+            TAG_OBJ="$(gh api "repos/${REPO}/git/ref/tags/${TAG}" --jq '.object.sha' 2>/dev/null)" || fail "cannot read the object SHA of refs/tags/${TAG}; refusing automatic publish."
+            TAG_MESSAGE="$(gh api "repos/${REPO}/git/tags/${TAG_OBJ}" --jq '.message' 2>/dev/null)" || fail "cannot read the annotated tag ${TAG} message; refusing automatic publish."
+            parse_meta() { printf '%s\n' "$1" | sed -n "s/^$2:[[:space:]]*//p" | head -n 1; }
+            T_RUN="$(parse_meta "$TAG_MESSAGE" source_run_id)"
+            T_SHA="$(parse_meta "$TAG_MESSAGE" source_sha)"
+            T_REL="$(parse_meta "$TAG_MESSAGE" release_sha)"
+            B_RUN="$(parse_meta "${RELEASE_BODY:-}" source_run_id)"
+            B_SHA="$(parse_meta "${RELEASE_BODY:-}" source_sha)"
+            B_REL="$(parse_meta "${RELEASE_BODY:-}" release_sha)"
+            if [ -n "$T_RUN" ] && [ -n "$B_RUN" ] && [ "$T_RUN" != "$B_RUN" ]; then fail "source_run_id mismatch between annotated tag (${T_RUN}) and release body (${B_RUN}) for ${TAG}; refusing."; fi
+            if [ -n "$T_SHA" ] && [ -n "$B_SHA" ] && [ "$T_SHA" != "$B_SHA" ]; then fail "source_sha mismatch between annotated tag (${T_SHA}) and release body (${B_SHA}) for ${TAG}; refusing."; fi
+            if [ -n "$T_REL" ] && [ -n "$B_REL" ] && [ "$T_REL" != "$B_REL" ]; then fail "release_sha mismatch between annotated tag (${T_REL}) and release body (${B_REL}) for ${TAG}; refusing."; fi
+            SOURCE_RUN_ID="${T_RUN:-$B_RUN}"
+            SOURCE_SHA="${T_SHA:-$B_SHA}"
+            META_REL="${T_REL:-$B_REL}"
+            [ -n "$SOURCE_RUN_ID" ] || fail "no source_run_id metadata in the annotated ${TAG} tag or the release body; refusing automatic publish. Recovery: gh workflow run publish.yml --ref main -f confirm=publish -f dry_run=false -f source_run_id=<verified-run-id> -f release_tag=${TAG}"
+            [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] || fail "source_run_id metadata '${SOURCE_RUN_ID}' is not numeric; refusing."
+            [ -n "$SOURCE_SHA" ] || fail "no source_sha metadata in the annotated ${TAG} tag or the release body; refusing automatic publish. Recovery: dispatch from main with explicit source_run_id and source_sha inputs."
+            [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "source_sha metadata '${SOURCE_SHA}' is not a 40-hex commit SHA; refusing."
+            if [ -n "$META_REL" ]; then
+              [ "$META_REL" = "$HEAD_SHA" ] || fail "metadata release_sha ${META_REL} does not match HEAD ${HEAD_SHA}; refusing."
+            fi
+            echo "release metadata verified: source_run_id=${SOURCE_RUN_ID} source_sha=${SOURCE_SHA}"
+          else
+            case "${INPUT_DRY_RUN:-false}" in
+              true) EFFECTIVE_DRY_RUN="true" ;;
+              false|"") EFFECTIVE_DRY_RUN="false" ;;
+              *) fail "dry_run must be true or false, got '${INPUT_DRY_RUN}'." ;;
+            esac
+          fi
+          if ! REMOTE_LINES="$(git ls-remote origin "refs/tags/${TAG}" "refs/tags/${TAG}^{}" 2>&1)"; then
+            if [ "$EFFECTIVE_DRY_RUN" = "true" ]; then
+              echo "::warning::Dry run: git ls-remote origin ${TAG} failed: ${REMOTE_LINES}"
             else
-              echo "tag $TAG points at HEAD $HEAD_SHA"
+              echo "::error::git ls-remote origin ${TAG} failed: ${REMOTE_LINES}"
+              exit 1
+            fi
+            REMOTE_LINES=""
+          fi
+          REMOTE_REF_SHA="$(printf '%s\n' "$REMOTE_LINES" | awk -v r="refs/tags/${TAG}" '$2==r{print $1; exit}')"
+          PEELED_SHA="$(printf '%s\n' "$REMOTE_LINES" | awk -v r="refs/tags/${TAG}^{}" '$2==r{print $1; exit}')"
+          echo "remote tag ${TAG}: ref=${REMOTE_REF_SHA:-none} peeled=${PEELED_SHA:-none} head=${HEAD_SHA}"
+          if [ "$EFFECTIVE_DRY_RUN" = "true" ]; then
+            if [ -z "$PEELED_SHA" ] || [ "$PEELED_SHA" != "$HEAD_SHA" ]; then
+              echo "::warning::Dry run: tag ${TAG} does not peel to ${HEAD_SHA} yet (peeled: ${PEELED_SHA:-none}). Publish mode requires an exact annotated-tag match."
+            else
+              echo "tag ${TAG} peels to HEAD ${HEAD_SHA}"
             fi
           else
-            if [ -z "$TAG_SHA" ]; then
-              echo "::error::Tag $TAG not found. Create and push it first: CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package"
-              exit 1
-            fi
-            if [ "$TAG_SHA" != "$HEAD_SHA" ]; then
-              echo "::error::Tag $TAG points at $TAG_SHA, but this workflow runs on $HEAD_SHA. Dispatch from the tag ref: gh workflow run publish.yml --ref $TAG -f confirm=publish -f dry_run=false"
-              exit 1
-            fi
-            echo "tag $TAG == commit $HEAD_SHA (exact-commit release)"
+            [ -n "$REMOTE_REF_SHA" ] || fail "tag ${TAG} not found on origin. Create and push it first: CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package -- --source-run-id ${SOURCE_RUN_ID:-<source-run-id>}"
+            [ -n "$PEELED_SHA" ] || fail "tag ${TAG} on origin is not annotated (no peeled ^{} target); refusing. Recreate it as an annotated tag (scripts/publish-package.sh does this)."
+            [ "$PEELED_SHA" = "$HEAD_SHA" ] || fail "tag ${TAG} peels to ${PEELED_SHA}, but this workflow runs on ${HEAD_SHA}. For recovery dispatch from main with -f release_tag=${TAG} so the exact tagged commit is checked out; never move the existing tag."
+            echo "tag ${TAG} is annotated and peels to HEAD ${HEAD_SHA} (exact-commit release)"
           fi
-          node scripts/assemble-release.cjs --check-only
-          node scripts/prepack-audit.cjs --check-only
+          if [ -n "${INPUT_EXPECTED_SHA:-}" ]; then
+            [ "$INPUT_EXPECTED_SHA" = "$HEAD_SHA" ] || fail "expected_sha input ${INPUT_EXPECTED_SHA} does not match HEAD ${HEAD_SHA}; refusing."
+          fi
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "head_sha=${HEAD_SHA}"
+            echo "dry_run=${EFFECTIVE_DRY_RUN}"
+            echo "source_run_id=${SOURCE_RUN_ID}"
+            echo "source_sha=${SOURCE_SHA}"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## Publish parameters"
+            echo "- event: ${EVENT_NAME}"
+            echo "- version: ${VERSION}"
+            echo "- tag: ${TAG}"
+            echo "- commit: ${HEAD_SHA}"
+            echo "- remote peeled: ${PEELED_SHA:-none}"
+            echo "- dry_run: ${EFFECTIVE_DRY_RUN}"
+            echo "- source_run_id: ${SOURCE_RUN_ID:-none}"
+            echo "- source_sha: ${SOURCE_SHA:-derived by the reuse verifier}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Refuse already-published npm versions (publish mode)
-        env:
-          DRY_RUN: ${{ inputs.dry_run }}
+      - name: Check release contract and pack audit
         run: |
-          VERSION="$(node -p "require('./package.json').version")"
+          node scripts/assemble-release.cjs --check-only || { echo "::error::release contract check failed (see output above)."; exit 1; }
+          node scripts/prepack-audit.cjs --check-only || { echo "::error::pack audit failed (see output above)."; exit 1; }
+
+      # Report-only here: an existing version no longer aborts the
+      # run, so a partial publish can be resumed. The publish job
+      # decides per package with tarball integrity proof (identical
+      # SHA-256: skip; different: fail closed, never overwrite).
+      - name: Report already-published npm versions (partial-publish safe)
+        env:
+          DRY_RUN: ${{ steps.resolve.outputs.dry_run }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
           for name in chelsea-core chelsea-core-linux-x64-glibc chelsea-core-linux-arm64-glibc chelsea-core-darwin-arm64 chelsea-core-win32-x64 chelsea-core-win32-arm64; do
             if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
-              found="$(npm view "${name}@${VERSION}" version)"
+              found="$(npm view "${name}@${VERSION}" version 2>/dev/null)"
               if [ "$found" = "$VERSION" ]; then
-                if [ "$DRY_RUN" = "true" ]; then
-                  echo "::warning::${name}@${VERSION} already exists on npm (dry run only warns; publish mode refuses)."
-                else
-                  echo "::error::${name}@${VERSION} already exists on npm. Refusing to republish; bump the version instead."
-                  exit 1
-                fi
+                echo "${name}@${VERSION} already exists on npm. The publish job will download the registry tarball and skip it only if its SHA-256 matches the assembled tarball; any mismatch fails closed."
+              else
+                echo "${name}: registry reported version ${found} for @${VERSION} query (unexpected); the publish job re-checks authoritatively."
               fi
+            else
+              echo "${name}@${VERSION} not yet published (or registry unreachable; the publish job re-checks authoritatively)."
             fi
           done
-          echo "npm version check done for ${VERSION}."
+          echo "npm version report done for ${VERSION} (dry_run=${DRY_RUN})."
 
       - name: Verify models-v1 release assets exist
         env:
@@ -186,19 +360,19 @@ jobs:
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
-          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN_ID: ${{ steps.resolve.outputs.source_run_id }}
+          SOURCE_SHA: ${{ steps.resolve.outputs.source_sha }}
         run: |
           HEAD_SHA="$(git rev-parse HEAD)"
           if [ -z "$SOURCE_RUN_ID" ]; then
-            echo "::error::source_run_id input is empty. Explicit selection is required; refusing implicit run lookup."
+            echo "::error::source_run_id is empty (dispatch input and release metadata both missing). Explicit selection is required; refusing implicit run lookup."
             exit 1
           fi
           VERIFY_ARGS=(node scripts/verify-native-reuse.cjs --source-run-id "$SOURCE_RUN_ID" --release-sha "$HEAD_SHA" --repo "${{ github.repository }}")
           if [ -n "$SOURCE_SHA" ]; then
             VERIFY_ARGS+=(--source-sha "$SOURCE_SHA")
           fi
-          "${VERIFY_ARGS[@]}"
+          "${VERIFY_ARGS[@]}" || { echo "::error::native reuse verification failed for source run ${SOURCE_RUN_ID} at release ${HEAD_SHA}. Refusing to reuse artifacts or recompile silently; fix the cause or supply a verified source run explicitly."; exit 1; }
           echo "source verified for release $HEAD_SHA (see verify-native-reuse.cjs outputs above)"
 
       - name: Download artifacts from verified source run
@@ -291,24 +465,72 @@ jobs:
             console.log('manifest source/release/fingerprint verification OK');
           "
 
-      # No npm token on either publish step below. npm detects the
-      # GitHub OIDC environment and exchanges the id-token directly, and
+      # No npm token anywhere in this job. npm detects the GitHub
+      # OIDC environment and exchanges the id-token directly, and
       # generates provenance automatically for this public repository.
       # Order comes from manifest.json: five platform packages first,
-      # the main chelsea-core package last.
+      # the main chelsea-core package last. Partial-publish safety:
+      # before publishing each package the registry is queried; an
+      # existing version is skipped only when the downloaded registry
+      # tarball hashes to the assembled SHA-256, and any mismatch or
+      # unknown registry state fails closed without overwriting.
+      # Release events always arrive with dry_run=false here because
+      # the assemble job outputs the effective value computed by its
+      # resolve step (manual runs may set dry_run=true to rehearse).
 
-      - name: Dry-run publish to npm (no changes)
-        if: ${{ inputs.dry_run }}
+      - name: Publish to npm via OIDC trusted publishing (partial-publish safe)
+        env:
+          DRY_RUN: ${{ needs.assemble.outputs.dry_run }}
         run: |
           for f in $(node -p "require('./release-dist/manifest.json').tarballs.map(t=>t.file).join(' ')"); do
-            echo "dry-run publish: $f"
-            npm publish --dry-run --access public "release-dist/tarballs/$f"
+            meta="$(node -e "const m=require('./release-dist/manifest.json'); const t=m.tarballs.find(x=>x.file===process.argv[1]); if(!t){console.error('manifest entry missing for '+process.argv[1]); process.exit(1);} console.log(t.name+' '+t.version+' '+t.sha256)" "$f")" || { echo "::error::cannot read manifest entry for $f; refusing to publish blindly."; exit 1; }
+            set -- $meta
+            pname="$1"; pversion="$2"; psha="$3"
+            local_file="release-dist/tarballs/$f"
+            echo "package ${pname}@${pversion} file ${f} sha256 ${psha} dry_run=${DRY_RUN}"
+            view_err="$(mktemp)"
+            if view_json="$(npm view "${pname}@${pversion}" --json 2>"$view_err")"; then
+              parsed="$(printf '%s' "$view_json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s); const d=v.dist||{}; console.log((v.version||'')+'\t'+(d.tarball||''))})")"
+              existing_version="$(printf '%s' "$parsed" | cut -f1)"
+              existing_tarball="$(printf '%s' "$parsed" | cut -f2)"
+              if [ "$existing_version" != "$pversion" ]; then
+                echo "::error::registry ${pname} reports version '${existing_version}' for @${pversion}; refusing."
+                rm -f "$view_err"; exit 1
+              fi
+              if [ -z "$existing_tarball" ]; then
+                echo "::error::registry ${pname}@${pversion} has no dist.tarball; refusing to overwrite without integrity proof."
+                rm -f "$view_err"; exit 1
+              fi
+              existing_file="$(mktemp)"
+              if ! curl -fsSL -o "$existing_file" "$existing_tarball"; then
+                echo "::error::cannot download existing registry tarball for ${pname}@${pversion} from ${existing_tarball}; refusing to overwrite without integrity proof."
+                rm -f "$existing_file" "$view_err"; exit 1
+              fi
+              existing_sha="$(sha256sum "$existing_file" | awk '{print $1}')"
+              rm -f "$existing_file" "$view_err"
+              if [ "$existing_sha" = "$psha" ]; then
+                echo "already published with identical tarball (registry sha256 ${existing_sha}); skipping without overwriting."
+                continue
+              fi
+              echo "::error::${pname}@${pversion} already exists on npm with a different tarball (registry sha256 ${existing_sha} != assembled ${psha}). Refusing to overwrite; bump the version instead."
+              exit 1
+            fi
+            if grep -q "E404" "$view_err"; then
+              echo "not yet published on npm; continuing."
+              rm -f "$view_err"
+            else
+              echo "::error::cannot determine npm registry state for ${pname}@${pversion}; refusing to publish blindly:"
+              cat "$view_err"
+              rm -f "$view_err"
+              exit 1
+            fi
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "dry-run publish (no changes): $f"
+              npm publish --dry-run --access public "$local_file" || { echo "::error::dry-run publish failed for ${pname}@${pversion} (${f}); see npm output above."; exit 1; }
+            else
+              echo "publishing via OIDC trusted publishing (no token): $f"
+              npm publish --access public "$local_file" || { echo "::error::npm publish failed for ${pname}@${pversion} (${f}). Fix the cause and re-run recovery; already published identical packages will be verified by SHA-256 and skipped. For OIDC failures, confirm the npmjs.com trusted publisher for ${pname} (org fox3000foxy, repo chelsea-core, workflow publish.yml) and never fall back to a local npm token."; exit 1; }
+              echo "published ${pname}@${pversion}"
+            fi
           done
-
-      - name: Publish to npm via OIDC trusted publishing
-        if: ${{ !inputs.dry_run }}
-        run: |
-          for f in $(node -p "require('./release-dist/manifest.json').tarballs.map(t=>t.file).join(' ')"); do
-            echo "publish (OIDC, no token): $f"
-            npm publish --access public "release-dist/tarballs/$f"
-          done
+          echo "publish loop done (dry_run=${DRY_RUN}): missing packages handled in manifest order with the main package last, identical existing packages skipped, nothing overwritten."
