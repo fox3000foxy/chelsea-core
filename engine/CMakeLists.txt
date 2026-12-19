@@ -273,8 +273,10 @@ if(CHELSEA_BUILD_NODE)
   target_include_directories(chelsea_node PRIVATE ${NODE_INCLUDE})
   target_link_libraries(chelsea_node PRIVATE chelsea)
   if(WIN32)
+    # The Windows Node zip ships node.lib at the package root (not lib/),
+    # so search both suffixes; other platforms only use lib/ normally.
     find_library(NODE_LIBRARY NAMES node node_lib
-        HINTS "${NODE_ROOT}" PATH_SUFFIXES lib REQUIRED)
+        HINTS "${NODE_ROOT}" PATH_SUFFIXES lib "" REQUIRED)
     target_link_libraries(chelsea_node PRIVATE ${NODE_LIBRARY})
   endif()
   set_target_properties(chelsea_node PROPERTIES PREFIX "" SUFFIX ".node")

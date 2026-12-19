@@ -1,0 +1,14 @@
+# Prevent CRLF conversion on Windows checkouts (Git Bash defaults to
+# autocrlf=true, which corrupts shell scripts, SHA-256-pinned headers
+# fetched by scripts/fetch-deps.sh, and the binary .f32 embeddings).
+* text=auto eol=lf
+*.f32 binary
+*.onnx binary
+*.so binary
+*.dll binary
+*.dylib binary
+*.node binary
+*.tgz binary
+*.zip binary
+*.png binary
+*.ico binary

@@ -38,7 +38,7 @@ Key rules preserved throughout phase 8 (amended by phase 10 below):
 | --- | --- | --- | --- | --- | --- |
 | Linux x86_64 glibc | `linux-x64-glibc` | `onnxruntime-linux-x64-1.32.0.tgz` | pinned headers via `fetch-deps.sh`, compiled in | prebuilt `.a` or from source (acoustics differ — see RNNoise note) | **Verified locally** (both build variants below; phase 10) |
 | Linux aarch64 glibc | `linux-arm64-glibc` | `onnxruntime-linux-aarch64-1.32.0.tgz` | same pinned headers | from source | CI-only (`ubuntu-24.04-arm`) |
-| macOS arm64 | `darwin-arm64` | `onnxruntime-osx-arm64-1.32.0.tgz` | same pinned headers | from source | CI-only (`macos-14`) |
+| macOS arm64 | `darwin-arm64` | `onnxruntime-osx-arm64-1.32.0.tgz` | same pinned headers | from source | CI-only (`macos-latest`; the `macos-14` label was retired — job cancelled pre-start in run 50506350608) |
 | macOS x86_64 | `darwin-x64` | **none — no `osx-x86_64` asset in the 1.32.0 release (404 verified)** | same pinned headers | from source | **Blocked**: needs an ONNX Runtime source build for x86_64 macOS, or a different pinned ORT version; not substituted silently |
 | Windows x64 | `win32-x64` | `onnxruntime-win-x64-1.32.0.zip` | same pinned headers | from source (as before) | CI-only (`windows-2022`) |
 | Windows arm64 | `win32-arm64` | `onnxruntime-win-arm64-1.32.0.zip` | same pinned headers | from source | CI-only (`windows-11-arm`) |
@@ -87,6 +87,22 @@ upstream tree as the reproducible reference; keep the legacy local
 tree only as a dev convenience. This is recorded here rather than
 silently swapped, because the two ONNX Runtime builds are not the
 same artifact.
+
+Enforcement (2026-12-19 CI fix): `scripts/fetch-deps.sh` now checks
+`ORT_API_VERSION` in any pre-existing `ort132` tree — the pinned
+upstream 1.32.0 header declares **32**, the legacy local tree
+declares **21** (its `libonnxruntime.so.1.32.0` SHA-256 is
+`6c1585d1…638f` vs upstream `4213d6d8…52fc`, same 34,824,680 B). A
+mismatch prints a loud provenance WARNING, and with
+`CHELSEA_REQUIRE_PINNED_ORT=1` (set by both CI workflows) it refuses
+the tree. CI always uses a fresh `--dest`, so it always builds
+against the digest-verified upstream asset; the legacy tree remains
+a local-dev exception only and must never be described as pinned.
+Audio-parity scope: the upstream-vs-legacy comparison above
+covers symbols/sample counts and RNNoise-from-source vs legacy-`.a`
+builds differ acoustically (see RNNoise note) — CI's Linux artifact
+is therefore the upstream-ORT + from-source-RNNoise variant, not a
+bit-identical reproduction of the legacy local build.
 
 ## Reproducible build (any platform with a toolchain)
 
@@ -385,14 +401,24 @@ distribution artifacts are local/CI inspection builds only
 `.github/workflows/native-distribution.yml` builds the five desktop
 targets above natively on GitHub runners (`fetch-deps.sh` →
 configure → build → model-free smoke → install → stage → audit →
-`npm pack` → platform wheel → upload `prebuilds/<tag>/` + tarball +
-wheel, retention 14 days). The Android job is a documented,
-expected-to-fail diagnostic (`continue-on-error`, uploads nothing).
-`.github/workflows/test-battery.yml`'s native job now fetches the
-pinned deps the same way (fresh checkouts have no `engine/deps/`
-symlinks). A green CI run makes a target *CI-verified*; the docs
-matrix above is updated only with recorded results — phase 8's
-local Linux x86_64 verification does not transfer to other rows.
+stage models from the `models-v1` release → `npm pack` → platform
+wheel (audited by `scripts/audit-wheel.py`: no weights, `.f32` only
+the seven pinned built-ins) → upload `prebuilds/<tag>/` + tarball +
+wheel, retention 14 days; desktop jobs build the Node/Python
+artifacts only — JNI is OFF there so Windows/macOS runners need no
+JDK, and `package.json` npm metadata stays linux/x64/glibc-only
+until another target is proven). The Android job is a diagnostic
+with an explicit `unsupported-blocked` job output: it passes only
+when the documented ORT-Android blocker reproduces exactly, and any
+other failure fails the job and the summary (no `continue-on-error`,
+uploads nothing). `.github/workflows/test-battery.yml`'s native job
+fetches the pinned deps the same way and downloads the five
+`models-v1` release assets via `scripts/fetch-models.sh` (the unset
+`CHELSEA_TEST_MODELS` repository variable that failed run
+50506350554 is no longer required). A green CI run makes a target
+*CI-verified*; the docs matrix above is updated only with recorded
+results — phase 8's local Linux x86_64 verification does not
+transfer to other rows.
 
 ## Phase 8 local validation (2026-12-19, this host)
 

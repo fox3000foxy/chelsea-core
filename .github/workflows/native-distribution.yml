@@ -13,10 +13,14 @@ name: Native distribution (phase 8)
 #     until a green run on this workflow is recorded in the docs.
 #   - darwin-x64: no job — ONNX Runtime 1.32.0 ships no macOS x86_64
 #     asset (404 verified); needs an ORT source build or older pin.
-#   - android-arm64: diagnostic job below, expected to fail closed
-#     (continue-on-error) until an Android ORT 1.32 asset exists
-#     (the Signalsmith pitch headers are arch-independent). It uploads
-#     nothing.
+#     (darwin-arm64 runs on macos-latest: the macos-14 label mapped to
+#     the unsupported config 'macos-14-arm64-us-default' and the job
+#     was cancelled before starting in run 50506350608.)
+#   - android-arm64: diagnostic job below with an explicit
+#     "unsupported-blocked" status until an Android ORT 1.32 asset
+#     exists (the Signalsmith pitch headers are arch-independent). It
+#     uploads nothing, and any failure other than the documented ORT
+#     blocker fails the job (and the summary) loudly.
 
 on:
   workflow_dispatch:
@@ -31,6 +35,8 @@ on:
       - 'scripts/prepack-audit.cjs'
       - 'scripts/audit-models.cjs'
       - 'scripts/fetch-models.sh'
+      - 'scripts/audit-wheel.py'
+      - '.gitattributes'
       - 'models/catalog.json'
       - 'models/LICENSES.md'
       - 'package.json'
@@ -47,6 +53,8 @@ on:
       - 'scripts/prepack-audit.cjs'
       - 'scripts/audit-models.cjs'
       - 'scripts/fetch-models.sh'
+      - 'scripts/audit-wheel.py'
+      - '.gitattributes'
       - 'models/catalog.json'
       - 'models/LICENSES.md'
       - 'package.json'
@@ -73,7 +81,9 @@ jobs:
             os: ubuntu-24.04-arm
             wheel-plat: linux_aarch64
           - tag: darwin-arm64
-            os: macos-14
+            # macos-14 is retired on GitHub runners (job cancelled
+            # pre-start in run 50506350608); macos-latest is arm64.
+            os: macos-latest
             wheel-plat: macosx_11_0_arm64
           - tag: win32-x64
             os: windows-2022
@@ -90,6 +100,23 @@ jobs:
         with:
           node-version: '22'
 
+      # A predictable Python on every platform: Windows runners may not
+      # provide `python3` and macOS provides only a stub, while
+      # fetch-deps.sh (ORT extraction/fallback) and the wheel build
+      # need a real interpreter. Record the resolved command for later
+      # bash steps as $CHELSEA_PYTHON.
+      - name: Setup Python (ORT extraction + wheel build)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Resolve Python command
+        shell: bash
+        run: |
+          PY="$(command -v python3 || command -v python)"
+          echo "CHELSEA_PYTHON=$PY" >> "$GITHUB_ENV"
+          "$PY" --version
+
       - name: Install build toolchain (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -98,10 +125,14 @@ jobs:
 
       - name: Install build toolchain (macOS)
         if: runner.os == 'macOS'
-        run: brew install cmake
+        run: command -v cmake >/dev/null 2>&1 || brew install cmake
 
       - name: Fetch pinned dependencies (ORT ${{ env.ORT_VERSION }} + pocketfft + rnnoise + signalsmith)
         shell: bash
+        env:
+          # Refuse any non-upstream ORT tree; CI must build against the
+          # digest-verified pinned asset (docs/distribution.md).
+          CHELSEA_REQUIRE_PINNED_ORT: "1"
         run: |
           bash scripts/fetch-deps.sh --tag "${{ matrix.tag }}" --dest "$RUNNER_TEMP/chelsea-deps"
           echo "CHELSEA_DEPS=$RUNNER_TEMP/chelsea-deps" >> "$GITHUB_ENV"
@@ -111,6 +142,7 @@ jobs:
         run: |
           NODE_ROOT="$(dirname "$(dirname "$(command -v node)")")"
           cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -DORT_ROOT="$CHELSEA_DEPS/ort132" \
             -DRNNOISE_ROOT="$CHELSEA_DEPS/rnnoise" \
             -DPOCKETFFT_ROOT="$CHELSEA_DEPS/pocketfft" \
@@ -118,24 +150,47 @@ jobs:
             -DSIGNALSMITH_LINEAR_ROOT="$CHELSEA_DEPS/signalsmith-linear" \
             -DCHELSEA_RNNOISE_FROM_SOURCE=ON \
             -DCHELSEA_BUILD_NODE=ON \
-            -DCHELSEA_BUILD_JNI=ON \
+            -DCHELSEA_BUILD_JNI=OFF \
             -DCHELSEA_BUILD_CLI=OFF \
             -DNODE_ROOT="$NODE_ROOT"
+          # JNI is OFF for these desktop Node/Python distribution jobs:
+          # the staged artifacts never contained libchelsea_jni, and
+          # requiring a JDK (FindJNI) on Windows/macOS runners only adds
+          # failure surface. The JNI bridge still builds locally with
+          # -DCHELSEA_BUILD_JNI=ON (Android remains the diagnostic job).
 
       - name: Build native targets (bounded parallelism)
         shell: bash
-        run: cmake --build build -j2 --target chelsea chelsea_node chelsea_jni test_istft_synthetic test_audio_dsp test_embedding_catalog test_registry smoke
+        run: cmake --build build -j2 --config Release --target chelsea chelsea_node test_istft_synthetic test_audio_dsp test_embedding_catalog test_registry smoke
 
       - name: Smoke-test model-free native binaries
         shell: bash
         run: |
+          # Windows/VS multi-config puts binaries in build/Release/;
+          # single-config generators use build/. Search both (and .exe).
+          # On Windows, also place the ORT DLLs next to libchelsea so
+          # the embedding-catalog test (which links libchelsea) can load.
+          for d in build build/Release build/Debug; do
+            if [ -d "$d" ] && [ -f "$CHELSEA_DEPS/ort132/lib/onnxruntime.dll" ]; then
+              cp -f "$CHELSEA_DEPS/ort132/lib/onnxruntime.dll" "$d/" 2>/dev/null || true
+              cp -f "$CHELSEA_DEPS/ort132/lib/onnxruntime_providers_shared.dll" "$d/" 2>/dev/null || true
+            fi
+          done
+          run_one() {
+            for c in "build/$1" "build/$1.exe" "build/Release/$1" "build/Release/$1.exe" "build/Debug/$1.exe"; do
+              if [ -f "$c" ]; then echo "smoke: $c"; "./$c"; return 0; fi
+            done
+            echo "::error::smoke binary not found: $1" >&2
+            find build -name "$1*" 2>/dev/null || true
+            return 1
+          }
           for t in test_istft_synthetic test_audio_dsp test_embedding_catalog; do
-            if [ -f "build/$t.exe" ]; then "./build/$t.exe"; else "./build/$t"; fi
+            run_one "$t"
           done
 
       - name: Install to a relocatable tree
         shell: bash
-        run: cmake --install build --prefix install-tree
+        run: cmake --install build --config Release --prefix install-tree
 
       - name: Stage platform prebuild + Python _native
         shell: bash
@@ -150,18 +205,16 @@ jobs:
         shell: bash
         run: node scripts/audit-artifacts.cjs "prebuilds/${{ matrix.tag }}" python/chelsea_core/_native
 
-      # Pinned models (0.1.0 models-v1 split): stage the five pinned
-      # .onnx files and verify SHA-256 against models/catalog.json.
-      # They are release assets (GitHub `models-v1`), NOT npm payload —
-      # the pack audit fails if any .onnx would enter the tarball.
-      # Four files download from kiarina/MeanVC2-ONNX; freev.onnx must
-      # already be present in the checkout (verified staged export —
-      # see scripts/fetch-models.sh blocker note) or supplied via
-      # FREEV_ONNX_SRC. Fails loudly otherwise, by design.
+      # Pinned models (0.1.0 models-v1 split): download the five pinned
+      # .onnx files from the GitHub `models-v1` release (actual
+      # download, SHA-256 verified against models/catalog.json by
+      # scripts/fetch-models.sh) and audit them. They are release
+      # assets, NOT npm payload — the pack audit fails if any .onnx
+      # would enter the tarball. (Previously freev.onnx blocked this
+      # step in run 50506350608 because it could only come from a
+      # local FREEV_ONNX_SRC; the release now carries all five.)
       - name: Stage and audit pinned models (release assets, not packed)
         shell: bash
-        env:
-          FREEV_ONNX_SRC: ${{ vars.FREEV_ONNX_SRC }}
         run: |
           bash scripts/fetch-models.sh
           node scripts/audit-models.cjs
@@ -173,17 +226,15 @@ jobs:
       - name: Build platform Python wheel
         shell: bash
         run: |
+          # $CHELSEA_PYTHON is the setup-python interpreter on every OS
+          # (python3 may not exist on Windows; macOS ships only a stub).
+          "$CHELSEA_PYTHON" -m pip install --quiet --upgrade setuptools wheel
           CHELSEA_WHEEL_PLAT_NAME="${{ matrix.wheel-plat }}" \
-            python3 -m pip wheel --no-build-isolation --no-deps -w python-dist python/
-          python3 - <<'PY'
-          import glob, zipfile
-          for w in glob.glob("python-dist/*.whl"):
-              names = zipfile.ZipFile(w).namelist()
-              bad = [n for n in names if n.endswith((".onnx", ".npy", ".f32", ".weights"))]
-              assert not bad, f"forbidden files in wheel {w}: {bad}"
-              assert any("_native/" in n for n in names), f"no _native libs in {w}"
-              print(f"wheel audit OK: {w}")
-          PY
+            "$CHELSEA_PYTHON" -m pip wheel --no-build-isolation --no-deps -w python-dist python/
+          # Audit: no weights; .f32 only the seven pinned built-ins
+          # under chelsea_core/builtins/ (the old inline check rejected
+          # those legitimate built-ins). See scripts/audit-wheel.py.
+          "$CHELSEA_PYTHON" scripts/audit-wheel.py python-dist/*.whl
 
       - name: Upload distribution artifacts (with SHA256SUMS)
         uses: actions/upload-artifact@v4
@@ -198,22 +249,43 @@ jobs:
   android:
     name: android-arm64 (diagnostic, blocked)
     runs-on: ubuntu-latest
-    # Expected to fail closed today: no Android ORT 1.32 asset exists
-    # yet (Signalsmith pitch headers are arch-independent, phase 10).
-    # continue-on-error keeps the desktop matrix meaningful while the
-    # failed job stays visible.
-    continue-on-error: true
+    # Explicit unsupported status, never a hidden failure: the job
+    # succeeds ONLY when fetch-deps.sh fails with the documented
+    # ORT-Android blocker, and then reports status=unsupported-blocked
+    # via job outputs + step summary. Any other outcome (unexpected
+    # success, or a different error) fails the job loudly. There is
+    # deliberately no continue-on-error.
+    outputs:
+      status: ${{ steps.diag.outputs.status }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Document blockers (ORT Android asset)
+        id: diag
         shell: bash
         run: |
-          echo "::error::Android arm64-v8a is blocked (docs/distribution.md):"
-          echo "::error::1. ONNX Runtime 1.32.0 release has no Android asset (verified 2026-12-19)."
-          bash scripts/fetch-deps.sh --tag android-arm64 --dest "$RUNNER_TEMP/chelsea-deps" || true
-          exit 1
+          echo "Android arm64-v8a diagnostic (docs/distribution.md):"
+          echo "1. ONNX Runtime 1.32.0 release has no Android asset (verified 2026-12-19)."
+          OUT="$RUNNER_TEMP/android-fetch-deps.log"
+          if bash scripts/fetch-deps.sh --tag android-arm64 --dest "$RUNNER_TEMP/chelsea-deps" >"$OUT" 2>&1; then
+            echo "::error::Android ORT fetch unexpectedly succeeded — update docs/distribution.md and this diagnostic instead of reporting unsupported."
+            cat "$OUT"
+            exit 1
+          fi
+          cat "$OUT"
+          if grep -q "BLOCKER: ONNX Runtime 1.32.0 release has no Android asset" "$OUT"; then
+            echo "status=unsupported-blocked" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Android arm64-v8a: UNSUPPORTED (blocked)"
+              echo ""
+              echo "Status: **unsupported-blocked** — ONNX Runtime 1.32.0 ships no Android asset (verified 2026-12-19). No Android artifact is built or uploaded; see docs/distribution.md."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Android arm64-v8a unsupported-blocked: ONNX Runtime 1.32.0 has no Android asset (docs/distribution.md). This diagnostic passing means the documented blocker reproduced exactly; it is NOT Android support."
+          else
+            echo "::error::Android diagnostic failed for an unexpected reason (not the documented ORT blocker above) — treating as a real failure."
+            exit 1
+          fi
 
   summary:
     name: Distribution matrix summary
@@ -222,8 +294,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Report matrix status (never upgrades CI-only to verified)
+        env:
+          NATIVE_RESULT: ${{ needs.native.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+          ANDROID_STATUS: ${{ needs.android.outputs.status }}
         run: |
-          echo "native matrix result: ${{ needs.native.result }}"
-          echo "android diagnostic result: ${{ needs.android.result }} (blocked by design, see docs/distribution.md)"
+          echo "native matrix result: $NATIVE_RESULT"
+          echo "android diagnostic result: $ANDROID_RESULT (explicit status: ${ANDROID_STATUS:-<unset>})"
           echo "Artifacts are CI builds only; publication remains gated (publish.yml)."
-          test "${{ needs.native.result }}" = "success"
+          # Green requires: native matrix success, AND the Android
+          # diagnostic succeeding with its explicit unsupported-blocked
+          # status. An Android failure/cancellation (or a success with
+          # no explicit status) fails here — never hidden.
+          test "$NATIVE_RESULT" = "success" || { echo "::error::native matrix result is '$NATIVE_RESULT', expected 'success'"; exit 1; }
+          test "$ANDROID_RESULT" = "success" || { echo "::error::android diagnostic result is '$ANDROID_RESULT', expected 'success' with explicit unsupported-blocked status"; exit 1; }
+          test "$ANDROID_STATUS" = "unsupported-blocked" || { echo "::error::android diagnostic has no explicit unsupported-blocked status (got '${ANDROID_STATUS:-<unset>}')"; exit 1; }
+          echo "summary OK: native matrix success; android explicitly unsupported-blocked (not supported)."

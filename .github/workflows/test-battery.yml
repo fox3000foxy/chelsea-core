@@ -106,10 +106,11 @@ jobs:
 
   # Reproducible native build: builds libchelsea + the Node addon from
   # source on a disk temp dir (at most 2 jobs) and runs the model-backed
-  # test suite when CHELSEA_TEST_MODELS is available. Without model
-  # weights the native tests cannot run; this job then fails loudly
-  # instead of pretending skipped tests passed. Provide the public
-  # model pack as a repository secret / artifact to enable full runs.
+  # test suite against the models staged from the GitHub `models-v1`
+  # release (pinned SHA-256 verified by scripts/fetch-models.sh).
+  # Without model weights the native tests cannot run; this job then
+  # fails loudly instead of pretending skipped tests passed (failed
+  # run 50506350554: CHELSEA_TEST_MODELS repo variable was never set).
   native:
     needs: setup
     runs-on: ubuntu-latest
@@ -132,6 +133,10 @@ jobs:
       # trees instead (ORT 1.32.0 linux-x64, pocketfft, rnnoise+model,
       # signalsmith-stretch/linear).
       - name: Fetch pinned native dependencies
+        env:
+          # CI builds must use the digest-verified upstream ORT tree,
+          # never a pre-existing non-upstream local tree.
+          CHELSEA_REQUIRE_PINNED_ORT: "1"
         run: |
           bash scripts/fetch-deps.sh --tag linux-x64-glibc --dest "$RUNNER_TEMP/chelsea-deps"
 
@@ -160,15 +165,24 @@ jobs:
           "$TMPDIR/chelsea-build/test_audio_dsp"
           "$TMPDIR/chelsea-build/test_embedding_catalog"
 
+      # Stage the five pinned models from the public models-v1 release
+      # (actual download, SHA-256 verified against models/catalog.json
+      # by fetch-models.sh + audit-models.cjs). This replaces the old
+      # unset CHELSEA_TEST_MODELS repository-variable requirement.
+      - name: Stage pinned models (models-v1 release download)
+        run: |
+          bash scripts/fetch-models.sh
+          node scripts/audit-models.cjs
+
       - name: Run model-backed Node tests
         env:
-          CHELSEA_TEST_MODELS: ${{ vars.CHELSEA_TEST_MODELS }}
+          CHELSEA_TEST_MODELS: ${{ github.workspace }}/models
           CHELSEA_ADDON: ${{ runner.temp }}/chelsea-build/chelsea_node.node
         run: |
           if [ -z "$CHELSEA_TEST_MODELS" ] || [ ! -d "$CHELSEA_TEST_MODELS" ]; then
             echo "::error::CHELSEA_TEST_MODELS is not set or does not point at a models directory."
             echo "Model-backed tests would be skipped; refusing to report them as passed."
-            echo "Set the CHELSEA_TEST_MODELS repository variable to a public model pack to run them."
+            echo "The preceding 'Stage pinned models' step must download the models-v1 release assets into models/."
             exit 1
           fi
           node --test test/

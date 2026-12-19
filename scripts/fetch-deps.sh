@@ -77,8 +77,12 @@ case "$TAG" in
 esac
 
 sha256_of() { # portable sha256 of a file
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}';
-  else shasum -a 256 "$1" | awk '{print $1}'; fi
+  # Strip a leading "\" (GNU coreutils prefixes the line with "\" when the
+  # file name contains "\" or a newline — the default on Windows Git Bash,
+  # where $1 is a C:\... path; see failed run 50506350608, win32 jobs) and
+  # any trailing CR, either of which would corrupt the digest comparison.
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{sub(/^\\/,"",$1); sub(/\r$/,"",$1); print $1}';
+  else shasum -a 256 "$1" | awk '{sub(/^\\/,"",$1); sub(/\r$/,"",$1); print $1}'; fi
 }
 
 mkdir -p "$DEST"
@@ -99,8 +103,11 @@ if [ -f "$DEST/pocketfft/pocketfft_hdronly.h" ] && [ "$(sha256_of "$DEST/pocketf
 else
   echo "pocketfft: cloning pinned commit $PF_COMMIT"
   rm -rf "$DEST/pocketfft"
-  git clone --quiet https://gitlab.mpcdf.mpg.de/mtr/pocketfft.git "$DEST/pocketfft"
-  git -C "$DEST/pocketfft" checkout --quiet "$PF_COMMIT"
+  # core.autocrlf=false: Windows Git Bash otherwise converts LF->CRLF on
+  # clone, changing the header bytes (run 50506350608 win32 jobs: got
+  # bc0095b2... CRLF hash != pinned 518a95c5... LF hash).
+  git -c core.autocrlf=false clone --quiet https://gitlab.mpcdf.mpg.de/mtr/pocketfft.git "$DEST/pocketfft"
+  git -c core.autocrlf=false -C "$DEST/pocketfft" checkout --quiet "$PF_COMMIT"
   got="$(sha256_of "$DEST/pocketfft/pocketfft_hdronly.h")"
   [ "$got" = "$PF_SHA" ] || { echo "pocketfft header sha256 mismatch: $got != $PF_SHA" >&2; exit 1; }
   echo "$PF_COMMIT" > "$DEST/pocketfft/COMMIT"
@@ -113,11 +120,21 @@ if [ -f "$DEST/rnnoise/src/denoise.c" ] && [ -f "$DEST/rnnoise/src/rnnoise_data.
 else
   echo "rnnoise: cloning pinned commit $RN_COMMIT"
   rm -rf "$DEST/rnnoise"
-  git clone --quiet https://gitlab.xiph.org/xiph/rnnoise.git "$DEST/rnnoise"
-  git -C "$DEST/rnnoise" checkout --quiet "$RN_COMMIT"
+  git -c core.autocrlf=false clone --quiet https://gitlab.xiph.org/xiph/rnnoise.git "$DEST/rnnoise"
+  git -c core.autocrlf=false -C "$DEST/rnnoise" checkout --quiet "$RN_COMMIT"
   if [ "$SKIP_MODEL" = "0" ]; then
     echo "rnnoise: fetching generated weights (download_model.sh; sha256 self-verified upstream)"
-    (cd "$DEST/rnnoise" && sh ./download_model.sh)
+    if command -v wget >/dev/null 2>&1; then
+      (cd "$DEST/rnnoise" && sh ./download_model.sh)
+    else
+      # Upstream download_model.sh calls wget, which macOS runners do not
+      # ship. Shim wget with curl (single-URL use: wget <url> -> ./<base>).
+      WGET_SHIM_DIR="$(mktemp -d)"
+      printf '#!/bin/sh\nfor _a in "$@"; do curl -fsSL -O "$_a" || exit 1; done\n' > "$WGET_SHIM_DIR/wget"
+      chmod +x "$WGET_SHIM_DIR/wget"
+      (cd "$DEST/rnnoise" && PATH="$WGET_SHIM_DIR:$PATH" sh ./download_model.sh)
+      rm -rf "$WGET_SHIM_DIR"
+    fi
   fi
   [ -f "$DEST/rnnoise/src/rnnoise_data.c" ] || {
     echo "rnnoise_data.c missing (run without --skip-model); from-source builds need it." >&2; exit 1; }
@@ -145,13 +162,13 @@ else
   SMTMP="$(mktemp -d)"
   trap 'rm -rf "$SMTMP"' EXIT
   echo "signalsmith-stretch: cloning pinned commit $SM_STRETCH_COMMIT"
-  git clone --quiet https://github.com/Signalsmith-Audio/signalsmith-stretch.git "$SMTMP/stretch"
-  git -C "$SMTMP/stretch" checkout --quiet "$SM_STRETCH_COMMIT"
+  git -c core.autocrlf=false clone --quiet https://github.com/Signalsmith-Audio/signalsmith-stretch.git "$SMTMP/stretch"
+  git -c core.autocrlf=false -C "$SMTMP/stretch" checkout --quiet "$SM_STRETCH_COMMIT"
   got="$(sha256_of "$SMTMP/stretch/signalsmith-stretch.h")"
   [ "$got" = "$SM_STRETCH_SHA" ] || { echo "signalsmith-stretch header sha256 mismatch: $got != $SM_STRETCH_SHA" >&2; exit 1; }
   echo "signalsmith-linear: cloning pinned commit $SM_LINEAR_COMMIT (tag 0.6.6)"
-  git clone --quiet https://github.com/Signalsmith-Audio/linear.git "$SMTMP/linear"
-  git -C "$SMTMP/linear" checkout --quiet "$SM_LINEAR_COMMIT"
+  git -c core.autocrlf=false clone --quiet https://github.com/Signalsmith-Audio/linear.git "$SMTMP/linear"
+  git -c core.autocrlf=false -C "$SMTMP/linear" checkout --quiet "$SM_LINEAR_COMMIT"
   for h in stft fft approx linear; do
     case "$h" in
       stft) want="$SM_LINEAR_SHA_STFT" ;;
@@ -181,7 +198,24 @@ if [ "$SKIP_ORT" = "1" ]; then
   exit 0
 fi
 if [ -f "$DEST/ort132/include/onnxruntime_c_api.h" ]; then
-  echo "onnxruntime: already present ($DEST/ort132) — delete it to re-fetch the pinned $ORT_VERSION asset"
+  # Provenance guard (docs/distribution.md): the only digest-verified
+  # tree is the upstream $ORT_VERSION asset fetched below (its header
+  # declares ORT_API_VERSION 32). A pre-existing tree declaring a
+  # different API version is a different, undocumented build — warn
+  # loudly (or fail when CHELSEA_REQUIRE_PINNED_ORT=1, as CI can set)
+  # instead of silently treating it as the pinned asset.
+  ORT_API_GOT="$(awk '/^#define ORT_API_VERSION/{print $3; exit}' "$DEST/ort132/include/onnxruntime_c_api.h")"
+  if [ "$ORT_API_GOT" = "32" ]; then
+    echo "onnxruntime: already present and API-pinned ($DEST/ort132, ORT_API_VERSION 32) — delete it to re-fetch the pinned $ORT_VERSION asset"
+  else
+    echo "WARNING: existing onnxruntime tree at $DEST/ort132 declares ORT_API_VERSION '${ORT_API_GOT:-unknown}', not pinned upstream $ORT_VERSION (32)." >&2
+    echo "WARNING: that tree is NOT the digest-verified upstream asset; its provenance is undocumented (see docs/distribution.md 'Provenance finding'). Using it is a local-dev exception only." >&2
+    echo "WARNING: delete $DEST/ort132 (or use a fresh --dest) to fetch the pinned upstream $ORT_VERSION asset." >&2
+    if [ "${CHELSEA_REQUIRE_PINNED_ORT:-0}" = "1" ]; then
+      echo "onnxruntime: CHELSEA_REQUIRE_PINNED_ORT=1 — refusing the non-upstream tree." >&2
+      exit 1
+    fi
+  fi
   exit 0
 fi
 URL="https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VERSION/$ORT_ASSET"
@@ -192,7 +226,11 @@ curl -fsSL -o "$TMPD/$ORT_ASSET" "$URL"
 got="$(sha256_of "$TMPD/$ORT_ASSET")"
 [ "$got" = "$ORT_SHA" ] || { echo "ORT asset sha256 mismatch: $got != $ORT_SHA" >&2; exit 1; }
 echo "onnxruntime: sha256 verified ($got)"
-python3 - "$TMPD/$ORT_ASSET" "$TMPD/extract" <<'PY'
+# Windows runners may only provide `python`; macOS may provide only
+# `python3`. Pick whichever exists instead of assuming python3.
+PYTHON_BIN="$(command -v python3 || command -v python || true)"
+[ -n "$PYTHON_BIN" ] || { echo "onnxruntime: no python3/python found to extract the asset" >&2; exit 1; }
+"$PYTHON_BIN" - "$TMPD/$ORT_ASSET" "$TMPD/extract" <<'PY'
 import sys, tarfile, zipfile, pathlib
 src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 dst.mkdir(parents=True, exist_ok=True)
@@ -203,6 +241,8 @@ else:
 PY
 TOP="$(find "$TMPD/extract" -maxdepth 1 -mindepth 1 -type d | head -n 1)"
 [ -n "$TOP" ] && [ -f "$TOP/include/onnxruntime_c_api.h" ] || { echo "unexpected ORT archive layout" >&2; exit 1; }
+ORT_API_GOT="$(awk '/^#define ORT_API_VERSION/{print $3; exit}' "$TOP/include/onnxruntime_c_api.h")"
+[ "$ORT_API_GOT" = "32" ] || { echo "ORT asset header declares ORT_API_VERSION '${ORT_API_GOT:-unknown}', expected 32 for pinned $ORT_VERSION" >&2; exit 1; }
 rm -rf "$DEST/ort132"
 mkdir -p "$DEST/ort132"
 cp -R "$TOP/include" "$TOP/lib" "$DEST/ort132/"
