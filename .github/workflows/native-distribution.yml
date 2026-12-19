@@ -140,7 +140,17 @@ jobs:
       - name: Configure (Release, Node + JNI, RNNoise from source)
         shell: bash
         run: |
-          NODE_ROOT="$(dirname "$(dirname "$(command -v node)")")"
+          # Locate the Node prefix by walking up from the node binary
+          # to the directory containing include/node/node_api.h. The
+          # naive dirname-twice assumes <prefix>/bin/node, but the
+          # Windows toolcache layout is <root>/<arch>/node.exe (root
+          # is one level up, not two — run 50508079359 gave
+          # .../node/22.24.0 instead of .../node/22.24.0/x64).
+          NODE_ROOT="$(dirname "$(command -v node)")"
+          for _ in 1 2 3; do
+            if [ -f "$NODE_ROOT/include/node/node_api.h" ]; then break; fi
+            NODE_ROOT="$(dirname "$NODE_ROOT")"
+          done
           # Git Bash reports MSYS paths (/c/...); the native Windows
           # cmake.exe cannot resolve those to node_api.h (run
           # 50507641526 win32 Configure failure). Convert when cygpath

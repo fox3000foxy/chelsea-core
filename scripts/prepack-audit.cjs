@@ -247,6 +247,7 @@ const PLATFORM_PREBUILD_FILES = {
 	darwin: new Set([
 		"libchelsea.dylib",
 		"libonnxruntime.dylib",
+		"libonnxruntime.1.dylib",
 		"libonnxruntime.1.32.0.dylib",
 		"libonnxruntime_providers_shared.dylib",
 	]),
