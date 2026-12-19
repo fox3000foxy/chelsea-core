@@ -80,7 +80,12 @@ test("loading: optional platform package wins over local slot when installed", (
 	const fakeAddon = path.join(fakeRoot, "prebuilds", tag, "chelsea_node.node");
 	const existedBefore = fs.existsSync(fakeRoot);
 	if (existedBefore) return; // real installation present; do not disturb it
+	// CI model-backed jobs set CHELSEA_ADDON to their built addon, which
+	// correctly wins over every search path. Clear it for this assertion
+	// (and restore it afterwards) so the optional-package path is tested.
+	const prevAddonEnv = process.env.CHELSEA_ADDON;
 	try {
+		delete process.env.CHELSEA_ADDON;
 		fs.mkdirSync(path.dirname(fakeAddon), { recursive: true });
 		fs.writeFileSync(
 			path.join(fakeRoot, "package.json"),
@@ -89,6 +94,8 @@ test("loading: optional platform package wins over local slot when installed", (
 		fs.writeFileSync(fakeAddon, "not a real binary (resolution test only)");
 		assert.equal(resolveAddonPath(), fakeAddon);
 	} finally {
+		if (prevAddonEnv === undefined) delete process.env.CHELSEA_ADDON;
+		else process.env.CHELSEA_ADDON = prevAddonEnv;
 		fs.rmSync(fakeRoot, { recursive: true, force: true });
 	}
 });
