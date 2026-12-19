@@ -37,11 +37,11 @@ Key rules preserved throughout phase 8 (amended by phase 10 below):
 | Target | Tag (prebuild dir) | ONNX Runtime 1.32.0 asset | Signalsmith pitch (MIT, header-only) | RNNoise | Status (2026-12-19) |
 | --- | --- | --- | --- | --- | --- |
 | Linux x86_64 glibc | `linux-x64-glibc` | `onnxruntime-linux-x64-1.32.0.tgz` | pinned headers via `fetch-deps.sh`, compiled in | prebuilt `.a` or from source (acoustics differ — see RNNoise note) | **Verified locally** (both build variants below; phase 10) |
-| Linux aarch64 glibc | `linux-arm64-glibc` | `onnxruntime-linux-aarch64-1.32.0.tgz` | same pinned headers | from source | CI-only (`ubuntu-24.04-arm`) |
-| macOS arm64 | `darwin-arm64` | `onnxruntime-osx-arm64-1.32.0.tgz` | same pinned headers | from source | CI-only (`macos-latest`; the `macos-14` label was retired — job cancelled pre-start in run 50506350608) |
+| Linux aarch64 glibc | `linux-arm64-glibc` | `onnxruntime-linux-aarch64-1.32.0.tgz` | same pinned headers | from source | **CI-verified** (run 50509781703) |
+| macOS arm64 | `darwin-arm64` | `onnxruntime-osx-arm64-1.32.0.tgz` | same pinned headers | from source | **CI-verified** (run 50509781703; `macos-latest` — the `macos-14` label was retired, job cancelled pre-start in run 50506350608) |
 | macOS x86_64 | `darwin-x64` | **none — no `osx-x86_64` asset in the 1.32.0 release (404 verified)** | same pinned headers | from source | **Blocked**: needs an ONNX Runtime source build for x86_64 macOS, or a different pinned ORT version; not substituted silently |
-| Windows x64 | `win32-x64` | `onnxruntime-win-x64-1.32.0.zip` | same pinned headers | from source (as before) | CI-only (`windows-2022`) |
-| Windows arm64 | `win32-arm64` | `onnxruntime-win-arm64-1.32.0.zip` | same pinned headers | from source | CI-only (`windows-11-arm`) |
+| Windows x64 | `win32-x64` | `onnxruntime-win-x64-1.32.0.zip` | same pinned headers | from source (as before) | **CI-verified** (run 50509781703) |
+| Windows arm64 | `win32-arm64` | `onnxruntime-win-arm64-1.32.0.zip` | same pinned headers | from source | **CI-verified** (run 50509781703) |
 | Android arm64-v8a | _(jniLibs/arm64-v8a)_ | **none — no Android asset in the 1.32.0 release** | same pinned headers (arch-independent; NDK compile verified phase 10) | from source | **Blocked on the Android ORT asset only** (see "Android/Kotlin" below); host-JVM JNI validation only |
 
 Other Android ABIs (armeabi-v7a, x86_64) are not attempted: there is
@@ -418,7 +418,15 @@ fetches the pinned deps the same way and downloads the five
 50506350554 is no longer required). A green CI run makes a target
 *CI-verified*; the docs matrix above is updated only with recorded
 results — phase 8's local Linux x86_64 verification does not
-transfer to other rows.
+transfer to other rows. Recorded result (2026-12-19): runs
+**50509781703** (native distribution, all five desktop jobs +
+summary green; Android diagnostic `unsupported-blocked`) and
+**50509781686** (test battery, incl. model-backed native tests)
+both passed on commit `159ca07`. "CI-verified" here means the
+build → smoke → stage/audit → models → pack → wheel pipeline
+passed on that runner; it does not claim listening tests or Node
+inference runs on Windows/macOS/Linux-arm64 (the model-backed Node
+suite runs on Linux x64 in the test battery).
 
 ## Phase 8 local validation (2026-12-19, this host)
 
