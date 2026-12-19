@@ -141,6 +141,12 @@ jobs:
         shell: bash
         run: |
           NODE_ROOT="$(dirname "$(dirname "$(command -v node)")")"
+          # Git Bash reports MSYS paths (/c/...); the native Windows
+          # cmake.exe cannot resolve those to node_api.h (run
+          # 50507641526 win32 Configure failure). Convert when cygpath
+          # is available (Windows Git Bash); no-op elsewhere.
+          if command -v cygpath >/dev/null 2>&1; then NODE_ROOT="$(cygpath -m "$NODE_ROOT")"; fi
+          echo "NODE_ROOT=$NODE_ROOT"
           cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -DORT_ROOT="$CHELSEA_DEPS/ort132" \

@@ -279,6 +279,14 @@ if(CHELSEA_BUILD_NODE)
         HINTS "${NODE_ROOT}" PATH_SUFFIXES lib "" REQUIRED)
     target_link_libraries(chelsea_node PRIVATE ${NODE_LIBRARY})
   endif()
+  if(APPLE)
+    # N-API symbols (napi_*) are provided by the host Node process when
+    # the .node module is dlopen'ed; macOS does not ship a linkable
+    # libnode for this. -undefined dynamic_lookup defers resolution to
+    # load time (first revealed by the real darwin build in run
+    # 50507641526; ELF permits undefined symbols by default).
+    target_link_options(chelsea_node PRIVATE -undefined dynamic_lookup)
+  endif()
   set_target_properties(chelsea_node PROPERTIES PREFIX "" SUFFIX ".node")
   if(_chelsea_origin)
     set_target_properties(chelsea_node PROPERTIES BUILD_RPATH "${_chelsea_origin}" INSTALL_RPATH "${_chelsea_origin}")

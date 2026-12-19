@@ -185,7 +185,11 @@ jobs:
             echo "The preceding 'Stage pinned models' step must download the models-v1 release assets into models/."
             exit 1
           fi
-          node --test test/
+          # Explicit file glob: Node 22's test runner treats the bare
+          # directory argument `test/` as a module to load and fails
+          # (run 50507641421); shell-expanded files work on every
+          # supported Node version.
+          node --test test/*.test.cjs
 
   test-battery:
     needs:

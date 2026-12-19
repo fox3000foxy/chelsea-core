@@ -16,7 +16,7 @@
 		}
 	},
 	"scripts": {
-		"test": "node --test test/",
+		"test": "node --test test/*.test.cjs",
 		"test:modelfree": "node --test test/loading.test.cjs test/model-download.test.cjs test/bundled-models.test.cjs test/stream.test.cjs test/wav.test.cjs test/embeddings.test.cjs",
 		"benchmark:offline": "node scripts/benchmark-offline.cjs",
 		"prepack": "node scripts/prepack-audit.cjs",
