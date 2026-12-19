@@ -102,7 +102,7 @@ jobs:
           node-version: '22'
 
       - name: Run model-free tests
-        run: node --test test/loading.test.cjs test/model-download.test.cjs
+        run: node --test test/loading.test.cjs test/model-download.test.cjs test/native-download.test.cjs test/native-reuse.test.cjs
 
   # Reproducible native build: builds libchelsea + the Node addon from
   # source on a disk temp dir (at most 2 jobs) and runs the model-backed

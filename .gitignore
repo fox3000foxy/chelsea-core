@@ -21,6 +21,7 @@ node_modules/
 /prebuilds/
 *.tgz
 /release-dist/
+/native-dist/
 
 # Python package (python/): local wheel/sdist/install build artifacts
 /python/build/

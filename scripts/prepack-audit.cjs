@@ -24,10 +24,11 @@
  *   3. any staged prebuild slot contains only reviewed binaries
  *      (chelsea_node.node + its libchelsea/onnxruntime companions);
  *   4. the license/platform gates hold: package.json declares MIT and
- *      carries no os/cpu/libc restriction, with the five platform
- *      optionalDependencies pinned to this package version (0.1.1
- *      multiplatform layout; native binaries ship only in those
- *      platform packages, never in this main tarball).
+ *      carries no os/cpu/libc restriction and no optionalDependencies
+ *      (universal single-package layout; the native prebuild for the
+ *      host downloads on first use against native/catalog.json pins
+ *      and never enters this tarball, and there are no install
+ *      scripts).
  *
  * Run directly (`node scripts/prepack-audit.cjs`) for a check-only audit,
  * or let `prepack` run it before `npm pack`. Exits non-zero on any hit.
@@ -49,9 +50,12 @@ const REQUIRED = [
 	"lib/errors.cjs",
 	"lib/models.cjs",
 	"lib/download-models.cjs",
+	"lib/native.cjs",
+	"lib/download-native.cjs",
 	"lib/stream.cjs",
 	"lib/wav.cjs",
 	"lib/embeddings.cjs",
+	"native/catalog.json",
 	"embeddings/builtins/catalog.json",
 	"embeddings/builtins/skye.f32",
 	"embeddings/builtins/sebastien.f32",
@@ -452,43 +456,98 @@ if (pkg.license !== "MIT") {
 }
 auditCatalogPins(problems);
 
-// Platform gate (0.1.1 multiplatform layout): the main package is the
-// cross-platform JavaScript shell. It must not restrict os/cpu/libc
-// (npm would refuse the other desktop targets) and must not pack any
-// native binary itself; the five platform optional packages below are
-// the only carriers of chelsea_node.node and its companions. Each
-// platform package pins its own os/cpu/libc (see platforms/*/package.json
-// and scripts/assemble-release.cjs, which re-verifies the same map).
-const EXPECTED_OPTIONAL = {
-	"chelsea-core-linux-x64-glibc": "linux/x64/glibc",
-	"chelsea-core-linux-arm64-glibc": "linux/arm64/glibc",
-	"chelsea-core-darwin-arm64": "darwin/arm64",
-	"chelsea-core-win32-x64": "win32/x64",
-	"chelsea-core-win32-arm64": "win32/arm64",
-};
+// Platform gate (universal single-package layout): the one package
+// is the cross-platform JavaScript shell. It must not restrict
+// os/cpu/libc, must not depend on platform npm packages, must not
+// define install scripts, and must not pack any native binary
+// itself; the host prebuild downloads on first use from the GitHub
+// `native-v1` release against the shipped native/catalog.json pins
+// (validated below with the runtime loader itself).
 for (const field of ["os", "cpu", "libc"]) {
 	if (pkg[field] !== undefined) {
 		problems.push(
-			`package.json "${field}" is ${JSON.stringify(pkg[field])}, expected absent on the cross-platform main package (platform packages carry os/cpu/libc)`,
+			`package.json "${field}" is ${JSON.stringify(pkg[field])}, expected absent on the universal package`,
 		);
 	}
 }
 const optional = pkg.optionalDependencies || {};
-for (const [name, plat] of Object.entries(EXPECTED_OPTIONAL)) {
-	if (optional[name] !== pkg.version) {
-		problems.push(
-			`package.json optionalDependencies["${name}"] is ${JSON.stringify(optional[name])}, expected exact version ${JSON.stringify(pkg.version)} (${plat} platform package must match the main version)`,
-		);
-	}
-}
 for (const name of Object.keys(optional)) {
-	if (!(name in EXPECTED_OPTIONAL)) {
-		problems.push(`unexpected optionalDependency in package.json: ${name}`);
+	problems.push(
+		`unexpected optionalDependency in package.json: ${name} (universal layout has no platform packages)`,
+	);
+}
+for (const script of ["preinstall", "install", "postinstall"]) {
+	if (pkg.scripts && pkg.scripts[script] !== undefined) {
+		problems.push(
+			`package.json "${script}" script must not exist (no install scripts by design)`,
+		);
 	}
 }
 if ((pkg.files || []).some((f) => String(f).startsWith("prebuilds"))) {
 	problems.push(
-		'package.json "files" must not include prebuilds/ on the main package (native binaries ship only in the platform optional packages)',
+		'package.json "files" must not include prebuilds/ on the universal package (native binaries download on first use)',
+	);
+}
+if (!(pkg.files || []).includes("native/catalog.json")) {
+	problems.push(
+		'package.json "files" must include native/catalog.json (the pinned prebuild catalog ships in the tarball)',
+	);
+}
+if (fs.existsSync(path.join(root, "platforms"))) {
+	problems.push(
+		"platforms/ directory must not exist (platform npm packages were removed)",
+	);
+}
+// Native catalog gate: the shipped pins must validate with the
+// runtime loader, pin exactly the five desktop targets, and point
+// at the native-v1 release. (Archive/file hashes are verified by
+// scripts/build-native-assets.cjs --verify at staging/publish time;
+// the prepack audit cannot recompute 160 MB of archives.)
+try {
+	const { loadNativeCatalog } = require("../lib/native.cjs");
+	const nativeCatalog = loadNativeCatalog();
+	const EXPECTED_NATIVE = {
+		"linux-x64-glibc": ["linux", "x64", "glibc"],
+		"linux-arm64-glibc": ["linux", "arm64", "glibc"],
+		"darwin-arm64": ["darwin", "arm64", null],
+		"win32-x64": ["win32", "x64", null],
+		"win32-arm64": ["win32", "arm64", null],
+	};
+	if (nativeCatalog.tag !== "native-v1") {
+		problems.push(
+			`native/catalog.json download.tag is ${JSON.stringify(nativeCatalog.tag)}, expected "native-v1"`,
+		);
+	}
+	const expectedNativeBase =
+		"https://github.com/fox3000foxy/chelsea-core/releases/download/native-v1";
+	if (nativeCatalog.baseUrl !== expectedNativeBase) {
+		problems.push(
+			`native/catalog.json download.baseUrl is ${JSON.stringify(nativeCatalog.baseUrl)}, expected ${expectedNativeBase}`,
+		);
+	}
+	if (nativeCatalog.platforms.size !== Object.keys(EXPECTED_NATIVE).length) {
+		problems.push(
+			`native/catalog.json pins ${nativeCatalog.platforms.size} platforms, expected exactly ${Object.keys(EXPECTED_NATIVE).length} (native-v1 set)`,
+		);
+	}
+	for (const [tag, [os, cpu, libc]] of Object.entries(EXPECTED_NATIVE)) {
+		const pin = nativeCatalog.platforms.get(tag);
+		if (!pin) {
+			problems.push(`native/catalog.json missing platform ${tag}`);
+			continue;
+		}
+		if (pin.os !== os || pin.cpu !== cpu || pin.libc !== libc)
+			problems.push(
+				`native/catalog.json ${tag} os/cpu/libc is ${pin.os}/${pin.cpu}/${pin.libc}, expected ${os}/${cpu}/${libc ?? "null"}`,
+			);
+		if (pin.asset !== `chelsea-native-${tag}.tar.gz`)
+			problems.push(
+				`native/catalog.json ${tag} asset is ${pin.asset}, expected chelsea-native-${tag}.tar.gz`,
+			);
+	}
+} catch (e) {
+	problems.push(
+		`native/catalog.json failed validation: ${e instanceof Error ? e.message : e}`,
 	);
 }
 // `--check-only` (pack:check) runs the same audit without packing.
@@ -511,11 +570,12 @@ if (problems.length) {
 
 console.log(
 	"prepack audit OK: whitelist entries exist, ZERO .onnx weights packed (models-v1 " +
-		"release distribution; shipped catalog pins match the approved set), no unlisted " +
+		"release distribution; shipped model catalog pins match the approved set), no unlisted " +
 		"caches/symlinks under packed paths, only the seven pinned built-in embeddings " +
 		"(.f32, SHA-256 verified) under embeddings/builtins/, no native binaries in the " +
-		"main tarball (platform optional packages carry them), MIT code license " +
+		"tarball (the host prebuild downloads on first use against the validated " +
+		"native/catalog.json pins), MIT code license " +
 		"(LICENSE, Copyright 2026 fox3000foxy) + template MIT notice in " +
-		"THIRD_PARTY_NOTICES.md + ORT notices present, cross-platform main metadata " +
-		"with five exact-version platform optionalDependencies, no runtime dependencies.",
+		"THIRD_PARTY_NOTICES.md + ORT notices present, universal cross-platform metadata " +
+		"with no optionalDependencies/os/cpu/libc/install scripts, no runtime dependencies.",
 );

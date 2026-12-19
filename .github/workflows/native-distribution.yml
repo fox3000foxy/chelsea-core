@@ -23,20 +23,25 @@ name: Native distribution (phase 8)
 #     blocker fails the job (and the summary) loudly.
 
 # Push and PR paths list native build inputs only. Packaging-only
-# files (package.json, platforms/**, assemble-release.cjs,
-# publish-package.sh, prepack-audit.cjs, publish.yml) are excluded so
-# a packaging-only commit does not start the five compile jobs. The
-# guard job below is defence in depth: this workflow file is listed
-# because its build steps are native inputs, so a trigger-only edit
-# to it still starts the workflow, and the guard then skips the
-# compile jobs when the changed workflow build segment and every
-# native input are unchanged. Manual workflow_dispatch always runs.
+# files (package.json, native/catalog.json, assemble-release.cjs,
+# build-native-assets.cjs, publish-package.sh, prepack-audit.cjs,
+# publish.yml) and the JavaScript loader under lib/** are excluded
+# so a JS-only or packaging-only commit does not start the five
+# compile jobs (lib/** only resolves/downloads/verifies the built
+# prebuild at runtime; it never reaches the compiler, and the test
+# battery covers it). The guard job below is defence in depth: this
+# workflow file is listed because its build steps are native inputs,
+# so a trigger-only edit to it still starts the workflow, and the
+# guard then skips the compile jobs when the changed workflow build
+# segment and every native input are unchanged. Actual native
+# changes (engine/**, python/**, staging/fetch scripts, the workflow
+# build segment) always run the full matrix. Manual
+# workflow_dispatch always runs.
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - 'engine/**'
-      - 'lib/**'
       - 'python/**'
       - 'scripts/stage-prebuild.sh'
       - 'scripts/fetch-deps.sh'
@@ -52,7 +57,6 @@ on:
     branches: [main]
     paths:
       - 'engine/**'
-      - 'lib/**'
       - 'python/**'
       - 'scripts/stage-prebuild.sh'
       - 'scripts/fetch-deps.sh'

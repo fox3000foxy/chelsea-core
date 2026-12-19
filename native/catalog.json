@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "package": "chelsea-core native prebuilds (native-v1 GitHub release distribution)",
+  "download": {
+    "tag": "native-v1",
+    "baseUrl": "https://github.com/fox3000foxy/chelsea-core/releases/download/native-v1",
+    "note": "The five chelsea-native-<tag>.tar.gz archives are NOT in the npm tarball. On first use the host archive is downloaded from this release into ~/.cache/chelsea-core/native-v1/<tag>/ (respecting $XDG_CACHE_HOME / $CHELSEA_CACHE_DIR), size+SHA-256 verified against the pins below, safely extracted (bare regular files only), and reused offline. This catalog DOES ship in npm."
+  },
+  "note": "Archive pins cover the .tar.gz bytes; file pins cover the extracted slot contents. Chelsea code is MIT (LICENSE); ONNX Runtime companions keep their MIT license (ORT-THIRD-PARTY-NOTICES.txt ships in the npm package). Rebuild pins only from a verified native-distribution run with scripts/build-native-assets.cjs.",
+  "provenance": {
+    "sourceRunId": "50512867211",
+    "sourceSha": "cafbd227ca6ea5c0f5a02bab14fd46135e5b1b1d"
+  },
+  "platforms": {
+    "linux-x64-glibc": {
+      "os": "linux",
+      "cpu": "x64",
+      "libc": "glibc",
+      "asset": "chelsea-native-linux-x64-glibc.tar.gz",
+      "bytes": 26698004,
+      "sha256": "253f45a438edfccddffb4e937319611ef4de267f4317adf07133bae66cdad9b4",
+      "files": [
+        {
+          "file": "chelsea_node.node",
+          "bytes": 47664,
+          "sha256": "dcd466b24ea3ca8b6c2b685495b663761641db53c45ce86698699dcde784bf79"
+        },
+        {
+          "file": "libchelsea.so.2",
+          "bytes": 15500040,
+          "sha256": "80e24532dde27db901d5e713f143902b33edd123ce795b1f7f62e1a695eea041"
+        },
+        {
+          "file": "libonnxruntime.so.1",
+          "bytes": 34824680,
+          "sha256": "4213d6d8c42ac4754865849cb139d31fc39127db6a326babf90bbc81a6eb52fc"
+        },
+        {
+          "file": "libonnxruntime_providers_shared.so",
+          "bytes": 14632,
+          "sha256": "8ef51f6bf2c621fc129f625b22241fa6f9a5870bc08eaf2fdd279169ec40d09a"
+        }
+      ]
+    },
+    "linux-arm64-glibc": {
+      "os": "linux",
+      "cpu": "arm64",
+      "libc": "glibc",
+      "asset": "chelsea-native-linux-arm64-glibc.tar.gz",
+      "bytes": 24463833,
+      "sha256": "eb98d2c27d663449a727997335fc6c908eb03ed03f18b18321deab0a6ec0388f",
+      "files": [
+        {
+          "file": "chelsea_node.node",
+          "bytes": 76904,
+          "sha256": "4f7cc78de09ed6eadd733c6f69a8defa7a2cc70f4ad9de0a25f6aef6fad793bb"
+        },
+        {
+          "file": "libchelsea.so.2",
+          "bytes": 15462800,
+          "sha256": "9fdd4295049445d250e8936238a21c014995e3677a4dfd4b26c2185e252e73ee"
+        },
+        {
+          "file": "libonnxruntime.so.1",
+          "bytes": 27165936,
+          "sha256": "fd1db07c49cb1ad11370ef4393a405eef959fa9622fb5b2880f85d025757e719"
+        },
+        {
+          "file": "libonnxruntime_providers_shared.so",
+          "bytes": 198792,
+          "sha256": "f91fa2b0a2b8dba9cbc319254d342fa8201fd94b5912b9ce717f82e2207ee3d5"
+        }
+      ]
+    },
+    "darwin-arm64": {
+      "os": "darwin",
+      "cpu": "arm64",
+      "libc": null,
+      "asset": "chelsea-native-darwin-arm64.tar.gz",
+      "bytes": 67624005,
+      "sha256": "2a7cc5ccfb8115b4c47dba2edcce7416612b9a88eb1cd9ae0806aab7be929665",
+      "files": [
+        {
+          "file": "chelsea_node.node",
+          "bytes": 77120,
+          "sha256": "e8f23a53a4496163a4d3f815ab4ba7ad14a27bb84097aef4232e99974a83a90d"
+        },
+        {
+          "file": "libchelsea.2.dylib",
+          "bytes": 15565416,
+          "sha256": "5ae1111648614592f136508b213b2dbc5b90a64af7ee400a09aa444760d3a8db"
+        },
+        {
+          "file": "libchelsea.dylib",
+          "bytes": 15565416,
+          "sha256": "5ae1111648614592f136508b213b2dbc5b90a64af7ee400a09aa444760d3a8db"
+        },
+        {
+          "file": "libonnxruntime.1.32.0.dylib",
+          "bytes": 47589736,
+          "sha256": "51c5a25a3dfafd74f62f403e6e0dc7881d97c0e627c703a4d9548c5677abc8fd"
+        },
+        {
+          "file": "libonnxruntime.1.dylib",
+          "bytes": 47589736,
+          "sha256": "51c5a25a3dfafd74f62f403e6e0dc7881d97c0e627c703a4d9548c5677abc8fd"
+        },
+        {
+          "file": "libonnxruntime.dylib",
+          "bytes": 47589736,
+          "sha256": "51c5a25a3dfafd74f62f403e6e0dc7881d97c0e627c703a4d9548c5677abc8fd"
+        }
+      ]
+    },
+    "win32-x64": {
+      "os": "win32",
+      "cpu": "x64",
+      "libc": null,
+      "asset": "chelsea-native-win32-x64.tar.gz",
+      "bytes": 20694475,
+      "sha256": "082376d445fa777bd9b50c1eb85194070665c93be88a9d3f23bde4d3d7837107",
+      "files": [
+        {
+          "file": "chelsea.dll",
+          "bytes": 15373312,
+          "sha256": "bbe63fbee9083ca010ad3ef3b99828d04e2ca9cbf9bb37edf78ea47e866e8e83"
+        },
+        {
+          "file": "chelsea_node.node",
+          "bytes": 44032,
+          "sha256": "51a708a575ca289488b54b9c0b22b1d5f8943785ab298e384634f06a8f0eb056"
+        },
+        {
+          "file": "onnxruntime.dll",
+          "bytes": 20602168,
+          "sha256": "348c3d29d6995eee37e3451825eaddb7ea7400be3afda6ca2286b12bc775f042"
+        },
+        {
+          "file": "onnxruntime_providers_shared.dll",
+          "bytes": 21816,
+          "sha256": "6caf57ac07c9cf72fb4e73c5bb0fe156f02dd60bbbd7385530c9a5654f10f950"
+        }
+      ]
+    },
+    "win32-arm64": {
+      "os": "win32",
+      "cpu": "arm64",
+      "libc": null,
+      "asset": "chelsea-native-win32-arm64.tar.gz",
+      "bytes": 20412836,
+      "sha256": "34985ef37fea45e47770731c043cfe1f71b3ba25509104f588bd89df7388213f",
+      "files": [
+        {
+          "file": "chelsea.dll",
+          "bytes": 15695360,
+          "sha256": "00aec67421519bb3148a69d3f2684ba060778cf2edc146886f1b95708a47263e"
+        },
+        {
+          "file": "chelsea_node.node",
+          "bytes": 42496,
+          "sha256": "ddcbdb19910ec72240b57d38f9da36b21f1f078988ea283760ff915df9ac0d83"
+        },
+        {
+          "file": "onnxruntime.dll",
+          "bytes": 19053920,
+          "sha256": "d9db6113549a3bd1eae55dbcb96bd95ee1f35c2823f39a42972664abab6517d2"
+        },
+        {
+          "file": "onnxruntime_providers_shared.dll",
+          "bytes": 21344,
+          "sha256": "a63690de2f89942e3e3c4dbb9ed77c6b5bfa56def6dc89bff0bdf120df9e5a6d"
+        }
+      ]
+    }
+  }
+}

@@ -1,7 +1,7 @@
 {
 	"name": "chelsea-core",
-	"version": "0.1.1",
-	"description": "Node.js binding for the Chelsea Core 48 kHz voice-conversion engine (thin wrapper over the chelsea_audio_* C ABI via a worker-thread N-API addon), with seven built-in voice embeddings. Model weights are fetched on first use from the GitHub release models-v1 into the per-user cache (SHA-256 verified); only the model catalog and license texts ship in this tarball.",
+	"version": "0.1.2",
+	"description": "Node.js binding for the Chelsea Core 48 kHz voice-conversion engine (thin wrapper over the chelsea_audio_* C ABI via a worker-thread N-API addon), with seven built-in voice embeddings. One universal package: model weights (GitHub release models-v1) and the native prebuild for the host platform (GitHub release native-v1) are fetched on first use into the per-user cache (SHA-256 verified); only the model and native catalogs and license texts ship in this tarball. No install scripts and no compilation on install.",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/fox3000foxy/chelsea-core.git"
@@ -17,7 +17,7 @@
 	},
 	"scripts": {
 		"test": "node --test test/*.test.cjs",
-		"test:modelfree": "node --test test/loading.test.cjs test/model-download.test.cjs test/bundled-models.test.cjs test/stream.test.cjs test/wav.test.cjs test/embeddings.test.cjs",
+		"test:modelfree": "node --test test/loading.test.cjs test/model-download.test.cjs test/native-download.test.cjs test/native-reuse.test.cjs test/bundled-models.test.cjs test/stream.test.cjs test/wav.test.cjs test/embeddings.test.cjs",
 		"benchmark:offline": "node scripts/benchmark-offline.cjs",
 		"prepack": "node scripts/prepack-audit.cjs",
 		"pack:check": "node scripts/prepack-audit.cjs --check-only",
@@ -36,13 +36,6 @@
 	"engines": {
 		"node": ">=18"
 	},
-	"optionalDependencies": {
-		"chelsea-core-linux-x64-glibc": "0.1.1",
-		"chelsea-core-linux-arm64-glibc": "0.1.1",
-		"chelsea-core-darwin-arm64": "0.1.1",
-		"chelsea-core-win32-x64": "0.1.1",
-		"chelsea-core-win32-arm64": "0.1.1"
-	},
 	"files": [
 		"lib/",
 		"examples/",
@@ -51,6 +44,7 @@
 		"models/LICENSES.md",
 		"models/SHA256SUMS",
 		"models/licenses/",
+		"native/catalog.json",
 		"index.d.ts",
 		"LICENSE",
 		"CREDITS.md",

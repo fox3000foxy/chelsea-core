@@ -2,7 +2,7 @@
 # Adapted from itsrealfortune/module-template scripts/publish-package.sh
 # (MIT License, Copyright (c) 2026 itsrealfortune - see THIRD_PARTY_NOTICES.md).
 #
-# Chelsea release flow for 0.1.1 (multiplatform npm layout):
+# Chelsea release flow (universal single-package layout):
 #   * this script NEVER runs npm publish locally. It validates the exact
 #     commit, creates and pushes the single annotated tag v<version>
 #     embedding source_run_id, source_sha and release_sha, then creates
@@ -11,33 +11,39 @@
 #     automatically: no extra manual publish command in the normal
 #     flow, no native recompilation, and no separate dry-run workflow.
 #     Publishing itself happens only in GitHub Actions via OIDC trusted
-#     publishing (no npm token), from tarballs assembled in CI from the
-#     native-distribution artifacts of an explicitly selected source
-#     run (scripts/assemble-release.cjs). Manual dispatch from main
-#     with an explicit release_tag remains available for dry-run
-#     rehearsal and for recovery of releases whose tag annotation
-#     predates the metadata lines above; the workflow fails closed
-#     whenever the metadata is missing or inconsistent.
+#     publishing (no npm token), for the one chelsea-core package,
+#     assembled in CI and tied to the verified native-v1 release
+#     assets (rebuilt from the source run artifacts and hash-checked
+#     against native/catalog.json before any upload). Manual dispatch
+#     from main with an explicit release_tag remains available for
+#     dry-run rehearsal and for recovery of releases whose tag
+#     annotation predates the metadata lines above; the workflow
+#     fails closed whenever the metadata is missing or inconsistent.
 #   * the source run is explicit, never implicit: pass --source-run-id
 #     (or CHELSEA_SOURCE_RUN_ID) for a successful native-distribution
 #     run. scripts/verify-native-reuse.cjs fails closed unless that
 #     run is a completed success of the correct workflow at the
 #     source SHA, the source SHA is the release commit or an ancestor
 #     of it, every changed file is in the exact reuse allowlist for
-#     this release, the native input fingerprint is unchanged, and
-#     the package.json diffs are LICENSE-MIT removal only. For 0.1.1
-#     the verified source is run 50512867211 at cafbd22; the five
-#     native prebuilds are reused from it without recompilation.
-#     The publish workflow records both source and release SHAs.
+#     this release, the native input fingerprint (actual compile/
+#     staging inputs only; the JS loader under lib/ is excluded) is
+#     unchanged, and the release package.json satisfies the
+#     universal-package contract. For 0.1.2 the verified source is
+#     run 50512867211 at cafbd22; the five native prebuilds are
+#     reused from it without recompilation, and their archives are
+#     the pinned native-v1 release assets. The publish workflow
+#     records both source and release SHAs.
 #   * a deliberate acknowledgement gate (CHELSEA_PUBLISH_GATE=acknowledged)
 #     is required for the real mode, so publication is always a reviewed
 #     human action, never a side effect of pushing code.
 #   * --dry-run validates everything it can (clean tree, version and
-#     platform contract, pack audit, duplicate tag, npm and models-v1
-#     checks) and creates nothing: no tag, no release, no publish.
-#   * an existing tag or an already published npm version for any of
-#     the six packages (main plus five platform packages) is refused,
-#     never deleted and republished. Bump the version instead.
+#     universal-package contract, pack audit, duplicate tag, npm and
+#     models-v1/native-v1 checks) and creates nothing: no tag, no
+#     release, no publish.
+#   * an existing tag or an already published chelsea-core npm
+#     version is refused, never deleted and republished. Bump the
+#     version instead (0.1.2 exists because the immutable v0.1.1 tag
+#     still describes the abandoned six-package layout).
 #
 # Usage:
 #   bash scripts/publish-package.sh --dry-run --source-run-id 50512867211
@@ -81,8 +87,6 @@ fi
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
-PLATFORMS="chelsea-core-linux-x64-glibc chelsea-core-linux-arm64-glibc chelsea-core-darwin-arm64 chelsea-core-win32-x64 chelsea-core-win32-arm64"
-
 fail() {
   echo "Error: $*" >&2
   exit 1
@@ -117,8 +121,8 @@ TAG="v${VERSION}"
 HEAD_SHA="$(git rev-parse HEAD)"
 echo "Version ${VERSION} (tag ${TAG}) at commit ${HEAD_SHA}"
 
-# Version/platform contract (root, templates, optionalDependencies) and
-# the main-package pack audit must pass before anything is tagged.
+# Universal-package contract (root package.json and both catalogs) and
+# the pack audit must pass before anything is tagged.
 node scripts/assemble-release.cjs --check-only
 node scripts/prepack-audit.cjs --check-only
 
@@ -174,7 +178,7 @@ npm_version_state() { # prints exists|free|unknown
   fi
   rm -f "$err_file"
 }
-for pkg_name in chelsea-core $PLATFORMS; do
+for pkg_name in chelsea-core; do
   state="$(npm_version_state "$pkg_name")"
   case "$state" in
     exists)
@@ -217,6 +221,35 @@ else
   fi
 fi
 
+# native-v1 release assets must exist with the catalog sizes/digests.
+# The five chelsea-native-<tag>.tar.gz archives are GitHub release
+# assets only; they never enter npm. The publish workflow rebuilds
+# them from the verified source run and hash-checks them against
+# native/catalog.json before uploading any missing asset.
+check_native_v1() {
+  command -v gh >/dev/null 2>&1 || return 1
+  gh auth status >/dev/null 2>&1 || return 1
+  local assets expected f size digest
+  assets="$(gh api "repos/fox3000foxy/chelsea-core/releases/tags/native-v1" --jq '.assets[] | [.name, .size, .digest] | @tsv' 2>/dev/null)" || return 1
+  expected="$(node -e "const c=require('./native/catalog.json'); for (const [tag,p] of Object.entries(c.platforms)) console.log(p.asset+'\t'+p.bytes+'\t'+p.sha256)")"
+  while IFS=$'\t' read -r f size digest; do
+    if ! printf '%s\n' "$assets" | grep -qx "${f}"$'\t'"${size}"$'\t'"sha256:${digest}"; then
+      echo "native-v1 asset ${f} (${size} bytes, sha256:${digest}) missing or mismatched" >&2
+      return 1
+    fi
+  done <<< "$expected"
+  return 0
+}
+if check_native_v1; then
+  echo "native-v1 release assets verified against native/catalog.json."
+else
+  if [[ "$DRY_RUN" == "1" ]]; then
+    warn "could not verify native-v1 assets via gh (not installed, not authenticated, or release missing); dry run continues. Real mode requires: gh auth login, then the assets must match the catalog (or the publish workflow uploads hash-verified archives rebuilt from the source run)."
+  else
+    fail "native-v1 verification failed. Run 'gh auth login' and confirm the native-v1 release carries all five catalog archives (docs/release-models.md), then retry."
+  fi
+fi
+
 # Explicit verified source-run selection. Real mode requires an
 # explicit successful native-distribution run ID; when one is supplied
 # (in either mode) verification is mandatory and fails closed. The
@@ -237,9 +270,9 @@ if [[ -n "$SOURCE_RUN_ID_EFFECTIVE" ]]; then
   echo "Verified native source run ${SOURCE_RUN_ID_EFFECTIVE} at ${SOURCE_SHA_EFFECTIVE} for release ${HEAD_SHA}."
 else
   if [[ "$DRY_RUN" == "1" ]]; then
-    warn "no explicit source run supplied; dry run continues without reuse verification. Real mode requires --source-run-id <successful native-distribution run id> (for 0.1.1: --source-run-id 50512867211)."
+    warn "no explicit source run supplied; dry run continues without reuse verification. Real mode requires --source-run-id <successful native-distribution run id> (for 0.1.2: --source-run-id 50512867211)."
   else
-    fail "real mode requires an explicit native source run: pass --source-run-id <id> (for 0.1.1: --source-run-id 50512867211). Refusing implicit selection."
+    fail "real mode requires an explicit native source run: pass --source-run-id <id> (for 0.1.2: --source-run-id 50512867211). Refusing implicit selection."
   fi
 fi
 
@@ -289,7 +322,7 @@ echo ""
 echo "Done. This script never publishes to npm locally."
 echo "Normal flow needs no extra manual command: the release published event above"
 echo "triggers publish.yml (OIDC trusted publishing, exact-commit and native-reuse"
-echo "verification in CI, main package published last)."
+echo "verification in CI)."
 echo "Recovery or rehearsal only (dispatch from main; explicit existing tag checkout):"
 echo "  gh workflow run publish.yml --ref main -f confirm=dry-run -f dry_run=true ${SOURCE_DISPATCH_ARGS} -f release_tag=${TAG}"
 echo "  gh workflow run publish.yml --ref main -f confirm=publish -f dry_run=false ${SOURCE_DISPATCH_ARGS} -f release_tag=${TAG}"

@@ -1,46 +1,47 @@
 "use strict";
 
 /**
- * Release assembly for chelsea-core 0.1.1 (multiplatform npm layout).
+ * Release assembly for chelsea-core (universal single-package layout).
  *
- * The main chelsea-core package is a cross-platform JavaScript shell and
- * carries no native binaries. Each desktop target ships as its own
- * platform package (chelsea-core-<tag>), listed as an exact-version
- * optionalDependency of the main package, so npm installs only the host
- * package. This script is the single reproducible assembly step used by
- * the publish workflow (.github/workflows/publish.yml):
+ * The one `chelsea-core` npm package is a cross-platform JavaScript
+ * shell: it carries no native binaries and no platform packages.
+ * Model weights and the host native prebuild are GitHub release
+ * assets (`models-v1`, `native-v1`) downloaded on first use against
+ * the pinned catalogs shipped in the tarball. This script is the
+ * single reproducible assembly step used by the publish workflow
+ * (.github/workflows/publish.yml):
  *
- *   1. verify the version and platform metadata contract (root
- *      package.json, platforms/<name>/package.json templates, and the
- *      optionalDependencies map must all agree);
- *   2. take the five staged prebuild slots from CI artifacts built for
- *      one exact commit (.github/workflows/native-distribution.yml
- *      uploads chelsea-<tag> artifacts containing prebuilds/<tag>/),
- *      audit each slot and verify its SHA256SUMS;
- *   3. stage one npm package per platform (template files plus the
- *      MIT and third-party notices from the repo root), pack it, and
- *      audit the resulting tarball file list;
- *   4. pack the main package (prepack audit runs via its prepack hook)
- *      and audit its tarball: zero ONNX weights, zero native binaries;
- *   5. write tarballs, a manifest.json and SHA256SUMS under --out.
+ *   1. verify the universal-package contract (root package.json is
+ *      MIT, cross-platform, has no optionalDependencies, ships
+ *      native/catalog.json and packs no prebuilds/; the native and
+ *      model catalogs load and pin the expected targets);
+ *   2. in release mode, take the five staged prebuild slots from CI
+ *      artifacts built for one exact commit (.github/workflows/
+ *      native-distribution.yml uploads chelsea-<tag> artifacts
+ *      containing prebuilds/<tag>/), audit each slot, verify its
+ *      SHA256SUMS, and verify every slot file against the shipped
+ *      native catalog pins;
+ *   3. pack the single main tarball (prepack audit runs via its
+ *      prepack hook) and audit it: zero ONNX weights, zero native
+ *      binaries, both catalogs and all notices present;
+ *   4. write the tarball, manifest.json, and SHA256SUMS under --out.
  *
  * Modes:
  *   node scripts/assemble-release.cjs --check-only
  *   node scripts/assemble-release.cjs --artifacts-dir DIR [--out release-dist]
  *       [--commit SHA] [--run-id ID] [--source-sha SHA]
  *       [--release-sha SHA] [--native-fingerprint FP]
- *       (release mode, all five required; source and release SHAs
- *       are both recorded in manifest.json when supplied, with
+ *       (release mode, all five slots required; source and release
+ *       SHAs are both recorded in manifest.json when supplied, with
  *       --commit kept as the legacy alias for the release SHA)
  *   node scripts/assemble-release.cjs --from-local-prebuilds [--out DIR]
- *       (local rehearsal only: packs whichever slots exist under the
- *       repo prebuilds/ directory, for pack-smoke and fresh-install
- *       tests; the publish workflow never uses this mode)
+ *       (local rehearsal only: packs the main tarball and audits
+ *       whichever slots exist under the repo prebuilds/ directory;
+ *       the publish workflow never uses this mode)
  *
  * Assembly runs on Linux (tar available for tarball listing audits).
- * Nothing here publishes to npm and nothing here touches model weights:
- * the five ONNX files stay GitHub release assets (models-v1) and are
- * downloaded into the per-user cache on first use.
+ * Nothing here publishes to npm and nothing here touches model
+ * weights or native binaries beyond auditing the staged slots.
  */
 
 const { execFileSync, spawnSync } = require("node:child_process");
@@ -52,10 +53,8 @@ const root = path.join(__dirname, "..");
 const auditScript = path.join(root, "scripts", "audit-artifacts.cjs");
 
 /**
- * The five verified desktop targets (docs/distribution.md matrix). The
- * tag is the prebuild slot name from native-distribution.yml, the
- * package name is chelsea-core-<tag>, and os/cpu/libc must match the
- * template package.json exactly.
+ * The five verified desktop targets (docs/distribution.md matrix).
+ * Tags must match native/catalog.json exactly.
  */
 const TARGETS = [
 	{ tag: "linux-x64-glibc", os: "linux", cpu: "x64", libc: "glibc" },
@@ -63,7 +62,7 @@ const TARGETS = [
 	{ tag: "darwin-arm64", os: "darwin", cpu: "arm64", libc: null },
 	{ tag: "win32-x64", os: "win32", cpu: "x64", libc: null },
 	{ tag: "win32-arm64", os: "win32", cpu: "arm64", libc: null },
-].map((t) => ({ ...t, name: `chelsea-core-${t.tag}` }));
+];
 
 const NOTICE_FILES = [
 	"LICENSE",
@@ -165,34 +164,22 @@ function runArtifactAudit(slot) {
 }
 
 /**
- * Load and JSON-parse the version/platform contract for the release.
+ * Load and JSON-parse the root package.json.
  *
- * @returns {{ pkg: object, templates: Map<string, object> }} Parsed files.
+ * @returns {object} Parsed package.json.
  */
-function loadContract() {
-	const pkg = JSON.parse(
-		fs.readFileSync(path.join(root, "package.json"), "utf8"),
-	);
-	const templates = new Map();
-	for (const t of TARGETS) {
-		const p = path.join(root, "platforms", t.name, "package.json");
-		templates.set(
-			t.name,
-			fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : null,
-		);
-	}
-	return { pkg, templates };
+function loadPkg() {
+	return JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 }
 
 /**
- * Verify root package.json, platform templates and optionalDependencies
- * all describe the same version and the same five targets.
+ * Verify the universal-package contract in the root package.json and
+ * both shipped catalogs.
  *
  * @param {object} pkg Root package.json.
- * @param {Map<string, object>} templates Platform template package.json.
  * @returns {string[]} Problems (empty when the contract holds).
  */
-function checkContract(pkg, templates) {
+function checkContract(pkg) {
 	const problems = [];
 	if (!/^\d+\.\d+\.\d+$/.test(String(pkg.version || ""))) {
 		problems.push(`package.json version is not x.y.z: ${pkg.version}`);
@@ -203,73 +190,80 @@ function checkContract(pkg, templates) {
 	for (const field of ["os", "cpu", "libc"]) {
 		if (pkg[field] !== undefined) {
 			problems.push(
-				`main package.json must not set "${field}" (platform packages carry it)`,
+				`package.json must not set "${field}" (the universal package runs on every supported host; the catalog selects the prebuild)`,
 			);
 		}
 	}
-	if ((pkg.files || []).some((f) => String(f).startsWith("prebuilds"))) {
-		problems.push("main package.json files must not include prebuilds/");
+	if (
+		pkg.optionalDependencies &&
+		Object.keys(pkg.optionalDependencies).length > 0
+	) {
+		problems.push(
+			`package.json must have no optionalDependencies in the universal layout (found: ${Object.keys(pkg.optionalDependencies).join(", ")})`,
+		);
 	}
-	const optional = pkg.optionalDependencies || {};
-	for (const t of TARGETS) {
-		if (optional[t.name] !== pkg.version) {
+	const files = pkg.files || [];
+	if (!files.includes("native/catalog.json")) {
+		problems.push('package.json "files" must include native/catalog.json');
+	}
+	if (files.some((f) => String(f).startsWith("prebuilds"))) {
+		problems.push(
+			'package.json "files" must not include prebuilds/ (native binaries ship as GitHub release assets, never in npm)',
+		);
+	}
+	for (const script of ["preinstall", "install", "postinstall"]) {
+		if (pkg.scripts && pkg.scripts[script] !== undefined) {
 			problems.push(
-				`optionalDependencies["${t.name}"] is ${JSON.stringify(optional[t.name])}, expected exact "${pkg.version}"`,
-			);
-		}
-		const tpl = templates.get(t.name);
-		const tplDir = path.join(root, "platforms", t.name);
-		if (!tpl) {
-			problems.push(
-				`missing platform template: platforms/${t.name}/package.json`,
-			);
-			continue;
-		}
-		if (tpl.name !== t.name)
-			problems.push(`template name ${tpl.name}, expected ${t.name}`);
-		if (tpl.version !== pkg.version)
-			problems.push(
-				`template ${t.name} version ${tpl.version}, expected ${pkg.version}`,
-			);
-		if (tpl.license !== "MIT")
-			problems.push(`template ${t.name} license must be MIT`);
-		if (JSON.stringify(tpl.os) !== JSON.stringify([t.os]))
-			problems.push(`template ${t.name} os must be ["${t.os}"]`);
-		if (JSON.stringify(tpl.cpu) !== JSON.stringify([t.cpu]))
-			problems.push(`template ${t.name} cpu must be ["${t.cpu}"]`);
-		const wantLibc = t.libc ? [t.libc] : undefined;
-		if (JSON.stringify(tpl.libc) !== JSON.stringify(wantLibc))
-			problems.push(
-				`template ${t.name} libc must be ${JSON.stringify(wantLibc)}`,
-			);
-		const wantFiles = [`prebuilds/${t.tag}/`, "index.cjs", ...NOTICE_FILES];
-		if (JSON.stringify(tpl.files) !== JSON.stringify(wantFiles))
-			problems.push(
-				`template ${t.name} files must be ${JSON.stringify(wantFiles)}`,
-			);
-		if (tpl.dependencies || tpl.optionalDependencies || tpl.devDependencies)
-			problems.push(`template ${t.name} must have no dependencies`);
-		for (const f of ["index.cjs", "README.md"]) {
-			if (!fs.existsSync(path.join(tplDir, f)))
-				problems.push(`missing template file: platforms/${t.name}/${f}`);
-		}
-		const indexPath = path.join(tplDir, "index.cjs");
-		if (
-			fs.existsSync(indexPath) &&
-			!fs.readFileSync(indexPath, "utf8").includes(t.tag)
-		) {
-			problems.push(
-				`template ${t.name} index.cjs does not mention tag ${t.tag}`,
+				`package.json must not define an "${script}" script (no install scripts by design)`,
 			);
 		}
 	}
-	for (const name of Object.keys(optional)) {
-		if (!TARGETS.some((t) => t.name === name))
-			problems.push(`unexpected optionalDependency: ${name}`);
+	// Native catalog: exactly the five targets, pins well-formed.
+	try {
+		const { loadNativeCatalog } = require("../lib/native.cjs");
+		const catalog = loadNativeCatalog();
+		for (const t of TARGETS) {
+			const pin = catalog.platforms.get(t.tag);
+			if (!pin) {
+				problems.push(`native/catalog.json missing platform ${t.tag}`);
+				continue;
+			}
+			if (pin.os !== t.os || pin.cpu !== t.cpu || pin.libc !== t.libc)
+				problems.push(
+					`native/catalog.json ${t.tag} os/cpu/libc mismatch (${pin.os}/${pin.cpu}/${pin.libc})`,
+				);
+			if (pin.asset !== `chelsea-native-${t.tag}.tar.gz`)
+				problems.push(
+					`native/catalog.json ${t.tag} asset must be chelsea-native-${t.tag}.tar.gz, got ${pin.asset}`,
+				);
+		}
+		if (catalog.platforms.size !== TARGETS.length) {
+			problems.push(
+				`native/catalog.json must pin exactly ${TARGETS.length} platforms, got ${catalog.platforms.size}`,
+			);
+		}
+	} catch (e) {
+		problems.push(
+			`native/catalog.json failed validation: ${e instanceof Error ? e.message : e}`,
+		);
+	}
+	// Model catalog still loads (pins audited by prepack-audit).
+	try {
+		const { loadCatalog } = require("../lib/models.cjs");
+		loadCatalog();
+	} catch (e) {
+		problems.push(
+			`models/catalog.json failed validation: ${e instanceof Error ? e.message : e}`,
+		);
 	}
 	for (const f of NOTICE_FILES) {
 		if (!fs.existsSync(path.join(root, f)))
 			problems.push(`missing notice file at repo root: ${f}`);
+	}
+	if (fs.existsSync(path.join(root, "platforms"))) {
+		problems.push(
+			"platforms/ directory must not exist in the universal layout (platform npm packages are removed)",
+		);
 	}
 	return problems;
 }
@@ -300,6 +294,39 @@ function findSlot(artifactsDir, tag) {
 			return c;
 	}
 	return null;
+}
+
+/**
+ * Verify one slot's files against the shipped native catalog pins.
+ *
+ * @param {string} tag Platform tag.
+ * @param {string[]} slotFiles Sorted relative slot file names.
+ * @param {string} slot Absolute slot directory.
+ * @param {Map<string, object>} platforms Native catalog platforms.
+ * @param {string[]} problems Audit accumulator (mutated).
+ * @returns {void}
+ */
+function verifySlotAgainstCatalog(tag, slotFiles, slot, platforms, problems) {
+	const pin = platforms.get(tag);
+	if (!pin) {
+		problems.push(`native catalog has no platform ${tag}`);
+		return;
+	}
+	const pinFiles = pin.files.map((f) => f.file).sort();
+	if (JSON.stringify(slotFiles) !== JSON.stringify(pinFiles)) {
+		problems.push(
+			`${tag} slot files ${JSON.stringify(slotFiles)} != catalog files ${JSON.stringify(pinFiles)}`,
+		);
+		return;
+	}
+	for (const f of pin.files) {
+		const full = path.join(slot, f.file);
+		const size = fs.statSync(full).size;
+		if (size !== f.bytes)
+			problems.push(`${tag}/${f.file} size ${size} != catalog ${f.bytes}`);
+		else if (sha256(full) !== f.sha256)
+			problems.push(`${tag}/${f.file} sha256 != catalog pin`);
+	}
 }
 
 /**
@@ -351,57 +378,6 @@ function tarballPkg(tarball) {
 }
 
 /**
- * Audit one packed platform tarball against its target and slot files.
- *
- * @param {string} tarball Absolute tarball path.
- * @param {object} target Target entry from TARGETS.
- * @param {string[]} slotFiles Sorted relative slot file names.
- * @param {string[]} problems Audit accumulator (mutated).
- * @returns {void}
- */
-function auditPlatformTarball(tarball, target, slotFiles, problems) {
-	const entries = tarballEntries(tarball);
-	const prefix = `package/prebuilds/${target.tag}/`;
-	const packedSlot = entries
-		.filter((e) => e.startsWith(prefix))
-		.map((e) => e.slice(prefix.length))
-		.sort();
-	const wantSlot = [...slotFiles, "SHA256SUMS"].sort();
-	if (JSON.stringify(packedSlot) !== JSON.stringify(wantSlot)) {
-		problems.push(
-			`${target.name} tarball slot files ${JSON.stringify(packedSlot)} != staged ${JSON.stringify(wantSlot)}`,
-		);
-	}
-	for (const e of entries) {
-		if (e.toLowerCase().endsWith(".onnx"))
-			problems.push(`${target.name} tarball contains a weight: ${e}`);
-	}
-	for (const f of NOTICE_FILES) {
-		if (!entries.includes(`package/${f}`))
-			problems.push(`${target.name} tarball missing ${f}`);
-	}
-	const p = tarballPkg(tarball);
-	if (p.name !== target.name || p.version !== tarballPkgVersion(tarball)) {
-		problems.push(`${target.name} tarball package.json name/version mismatch`);
-	}
-	if (JSON.stringify(p.os) !== JSON.stringify([target.os]))
-		problems.push(`${target.name} tarball os mismatch`);
-	if (JSON.stringify(p.cpu) !== JSON.stringify([target.cpu]))
-		problems.push(`${target.name} tarball cpu mismatch`);
-	const wantLibc = target.libc ? [target.libc] : undefined;
-	if (JSON.stringify(p.libc) !== JSON.stringify(wantLibc))
-		problems.push(`${target.name} tarball libc mismatch`);
-}
-
-/**
- * @param {string} tarball Absolute tarball path.
- * @returns {string} Version recorded in the tarball package.json.
- */
-function tarballPkgVersion(tarball) {
-	return tarballPkg(tarball).version;
-}
-
-/**
  * @param {string[]} argv CLI arguments.
  * @param {string} flag Flag name to read.
  * @returns {string | null} Flag value, or null when absent.
@@ -427,8 +403,8 @@ function gitHead() {
 
 function main() {
 	const argv = process.argv.slice(2);
-	const { pkg, templates } = loadContract();
-	const problems = checkContract(pkg, templates);
+	const pkg = loadPkg();
+	const problems = checkContract(pkg);
 
 	if (argv.includes("--check-only")) {
 		if (problems.length) {
@@ -437,8 +413,9 @@ function main() {
 			process.exit(1);
 		}
 		console.log(
-			`release contract OK: chelsea-core@${pkg.version} with ${TARGETS.length} platform packages ` +
-				`(${TARGETS.map((t) => t.name).join(", ")}), exact-version optionalDependencies, MIT notices present.`,
+			`release contract OK: chelsea-core@${pkg.version} universal single package ` +
+				`(no optionalDependencies, no os/cpu/libc, no install scripts), ` +
+				`native/catalog.json pins ${TARGETS.length} platforms, MIT notices present.`,
 		);
 		return;
 	}
@@ -474,10 +451,8 @@ function main() {
 		process.exit(2);
 	}
 	const tarballDir = path.join(outDir, "tarballs");
-	const stagingDir = path.join(outDir, "staging");
 	fs.rmSync(outDir, { recursive: true, force: true });
 	fs.mkdirSync(tarballDir, { recursive: true });
-	fs.mkdirSync(stagingDir, { recursive: true });
 
 	const slotOf = new Map();
 	if (artifactsDir) {
@@ -499,14 +474,8 @@ function main() {
 			if (fs.existsSync(path.join(slot, "chelsea_node.node")))
 				slotOf.set(t.tag, slot);
 		}
-		if (!slotOf.size) {
-			console.error(
-				"no local prebuild slots found under prebuilds/ (run scripts/stage-prebuild.sh first)",
-			);
-			process.exit(1);
-		}
 		console.log(
-			`local rehearsal mode: packing slots for ${[...slotOf.keys()].join(", ")} only`,
+			`local rehearsal mode: auditing local slots for ${[...slotOf.keys()].join(", ") || "(none)"} only (catalog pin match is only enforced in release mode)`,
 		);
 	}
 
@@ -522,44 +491,30 @@ function main() {
 			);
 		}
 	}
+	if (artifactsDir) {
+		// Release mode: staged bytes must equal the shipped catalog pins.
+		const { loadNativeCatalog } = require("../lib/native.cjs");
+		const catalog = loadNativeCatalog();
+		for (const [tag, slot] of slotOf) {
+			verifySlotAgainstCatalog(
+				tag,
+				slotFilesOf.get(tag),
+				slot,
+				catalog.platforms,
+				auditProblems,
+			);
+		}
+	}
 	if (auditProblems.length) {
 		console.error("staged slot audit FAILED:");
 		for (const p of auditProblems) console.error(`  - ${p}`);
 		process.exit(1);
 	}
 
-	const packed = [];
-	for (const t of TARGETS) {
-		if (!slotOf.has(t.tag)) continue;
-		const stage = path.join(stagingDir, t.name);
-		const tplDir = path.join(root, "platforms", t.name);
-		fs.mkdirSync(path.join(stage, "prebuilds", t.tag), { recursive: true });
-		for (const f of ["package.json", "index.cjs", "README.md"])
-			fs.copyFileSync(path.join(tplDir, f), path.join(stage, f));
-		for (const f of NOTICE_FILES)
-			fs.copyFileSync(path.join(root, f), path.join(stage, f));
-		fs.cpSync(slotOf.get(t.tag), path.join(stage, "prebuilds", t.tag), {
-			recursive: true,
-		});
-		// Re-audit the staged copy (catches copy surprises before packing).
-		const stagedSlot = path.join(stage, "prebuilds", t.tag);
-		const copyProblems = [];
-		verifySlot(stagedSlot, copyProblems);
-		if (copyProblems.length) {
-			console.error(`staged copy audit FAILED for ${t.name}:`);
-			for (const p of copyProblems) console.error(`  - ${p}`);
-			process.exit(1);
-		}
-		const tarball = npmPack(stage, tarballDir);
-		packed.push({ kind: "platform", target: t, tarball });
-		console.log(`packed ${path.basename(tarball)}`);
-	}
-
 	const mainTarball = npmPack(root, tarballDir);
-	packed.push({ kind: "main", tarball: mainTarball });
 	console.log(`packed ${path.basename(mainTarball)}`);
 
-	// Audit the packed tarballs themselves.
+	// Audit the packed tarball itself.
 	const tarProblems = [];
 	const mainEntries = tarballEntries(mainTarball);
 	for (const e of mainEntries) {
@@ -568,6 +523,10 @@ function main() {
 			tarProblems.push(`main tarball contains a weight: ${e}`);
 		if (/\.(node|so|dll|dylib)$/.test(lower))
 			tarProblems.push(`main tarball contains a native binary: ${e}`);
+		if (e.startsWith("package/prebuilds/"))
+			tarProblems.push(`main tarball contains a prebuild slot: ${e}`);
+		if (e.startsWith("package/platforms/"))
+			tarProblems.push(`main tarball contains a platform package: ${e}`);
 	}
 	for (const f of NOTICE_FILES) {
 		if (!mainEntries.includes(`package/${f}`))
@@ -575,27 +534,30 @@ function main() {
 	}
 	if (!mainEntries.includes("package/models/catalog.json"))
 		tarProblems.push("main tarball missing models/catalog.json");
+	if (!mainEntries.includes("package/native/catalog.json"))
+		tarProblems.push("main tarball missing native/catalog.json");
+	if (!mainEntries.includes("package/lib/native.cjs"))
+		tarProblems.push("main tarball missing lib/native.cjs");
+	if (!mainEntries.includes("package/lib/download-native.cjs"))
+		tarProblems.push("main tarball missing lib/download-native.cjs");
 	const mainPkgInTar = tarballPkg(mainTarball);
 	if (
 		mainPkgInTar.name !== "chelsea-core" ||
 		mainPkgInTar.version !== pkg.version
 	)
 		tarProblems.push("main tarball package.json name/version mismatch");
-	for (const item of packed) {
-		if (item.kind === "platform")
-			auditPlatformTarball(
-				item.tarball,
-				item.target,
-				slotFilesOf.get(item.target.tag),
-				tarProblems,
-			);
-	}
+	if (
+		mainPkgInTar.optionalDependencies &&
+		Object.keys(mainPkgInTar.optionalDependencies).length > 0
+	)
+		tarProblems.push("main tarball package.json has optionalDependencies");
 	if (tarProblems.length) {
 		console.error("tarball audit FAILED:");
 		for (const p of tarProblems) console.error(`  - ${p}`);
 		process.exit(1);
 	}
 
+	const nativeCatalogPath = path.join(root, "native", "catalog.json");
 	const manifest = {
 		package: "chelsea-core",
 		version: pkg.version,
@@ -612,15 +574,19 @@ function main() {
 		nativeFingerprint,
 		ciRunId: sourceRunId,
 		artifactsDir: artifactsDir ? path.resolve(artifactsDir) : null,
-		tarballs: packed.map((item) => ({
-			name:
-				item.kind === "main" ? tarballPkg(item.tarball).name : item.target.name,
-			version: pkg.version,
-			file: path.basename(item.tarball),
-			bytes: fs.statSync(item.tarball).size,
-			sha256: sha256(item.tarball),
-			platformTag: item.kind === "main" ? null : item.target.tag,
-		})),
+		nativeTag: "native-v1",
+		nativeCatalogSha256: sha256(nativeCatalogPath),
+		slots: [...slotOf.keys()].sort(),
+		tarballs: [
+			{
+				name: "chelsea-core",
+				version: pkg.version,
+				file: path.basename(mainTarball),
+				bytes: fs.statSync(mainTarball).size,
+				sha256: sha256(mainTarball),
+				platformTag: null,
+			},
+		],
 	};
 	fs.writeFileSync(
 		path.join(outDir, "manifest.json"),
@@ -632,7 +598,7 @@ function main() {
 		.join("\n");
 	fs.writeFileSync(path.join(outDir, "SHA256SUMS"), `${sums}\n`);
 	console.log(
-		`assembly OK: ${manifest.tarballs.length} tarballs in ${tarballDir} (zero .onnx in all tarballs)`,
+		`assembly OK: 1 tarball in ${tarballDir} (zero .onnx, zero native binaries in the tarball; native pins in native/catalog.json)`,
 	);
 	console.log(
 		`release ${releaseSha}` +

@@ -64,13 +64,18 @@ test("native-reuse: workflow segment changes on env or build step edits", () => 
 
 test("native-reuse: native path classification", () => {
 	assert.equal(isNativePath("engine/src/main.c"), true);
-	assert.equal(isNativePath("lib/index.cjs"), true);
+	// The JavaScript loader/downloader never reaches the compiler or
+	// staging step, so lib/** changes must NOT trigger a rebuild.
+	assert.equal(isNativePath("lib/index.cjs"), false);
+	assert.equal(isNativePath("lib/native.cjs"), false);
+	assert.equal(isNativePath("lib/download-native.cjs"), false);
+	assert.equal(isNativePath("native/catalog.json"), false);
 	assert.equal(isNativePath("python/chelsea_core/__init__.py"), true);
 	assert.equal(isNativePath("scripts/fetch-deps.sh"), true);
 	assert.equal(isNativePath("scripts/stage-prebuild.sh"), true);
 	assert.equal(
 		isNativePath("platforms/chelsea-core-win32-x64/index.cjs"),
-		true,
+		false,
 	);
 	assert.equal(
 		isNativePath("platforms/chelsea-core-win32-x64/package.json"),
@@ -87,7 +92,10 @@ test("native-reuse: native path classification", () => {
 	);
 });
 
-test("native-reuse: package.json packaging-only comparison", () => {
+test("native-reuse: package.json packaging-only comparison helper", () => {
+	// Kept as a pure helper for historical fixture comparisons; the
+	// release contract itself is enforced by packagingJsonProblems
+	// inside verifyReuse (exercised by the fixture-repo test below).
 	const before = {
 		name: "chelsea-core",
 		files: ["LICENSE", "LICENSE-MIT", "CREDITS.md"],
@@ -121,7 +129,24 @@ function writeFixture(dir) {
 			null,
 			2,
 		);
-	write("package.json", pkg("chelsea-core"));
+	// Source layout is the historical six-package one: root package
+	// with five optionalDependencies plus platform templates.
+	write(
+		"package.json",
+		JSON.stringify(
+			{
+				name: "chelsea-core",
+				version: "0.1.1",
+				license: "MIT",
+				optionalDependencies: {
+					"chelsea-core-linux-x64-glibc": "0.1.1",
+				},
+				files: ["lib/", "LICENSE-MIT"],
+			},
+			null,
+			2,
+		),
+	);
 	for (const tag of [
 		"darwin-arm64",
 		"linux-arm64-glibc",
@@ -174,23 +199,54 @@ test("native-reuse: packaging-only descendant passes, native change is rejected"
 		git(dir, ["commit", "-q", "-m", "source"]);
 		const sourceSha = git(dir, ["rev-parse", "HEAD"]);
 
-		// Packaging-only descendant: consolidate the MIT notice, drop
-		// the LICENSE-MIT files entries, and edit only the workflow
-		// trigger paths.
+		// Packaging/loader-only descendant (universal migration):
+		// consolidate the MIT notice, bump to the universal root
+		// package.json, delete the platform templates, add the JS
+		// loader files, and edit only the workflow trigger paths.
 		fs.writeFileSync(path.join(dir, "THIRD_PARTY_NOTICES.md"), "notice v2\n");
-		for (const rel of [
-			"package.json",
-			"platforms/chelsea-core-darwin-arm64/package.json",
-			"platforms/chelsea-core-linux-arm64-glibc/package.json",
-			"platforms/chelsea-core-linux-x64-glibc/package.json",
-			"platforms/chelsea-core-win32-arm64/package.json",
-			"platforms/chelsea-core-win32-x64/package.json",
+		fs.writeFileSync(
+			path.join(dir, "package.json"),
+			`${JSON.stringify(
+				{
+					name: "chelsea-core",
+					version: "0.1.2",
+					license: "MIT",
+					files: ["lib/", "native/catalog.json"],
+				},
+				null,
+				2,
+			)}\n`,
+		);
+		for (const tag of [
+			"darwin-arm64",
+			"linux-arm64-glibc",
+			"linux-x64-glibc",
+			"win32-arm64",
+			"win32-x64",
 		]) {
-			const full = path.join(dir, rel);
-			const parsed = JSON.parse(fs.readFileSync(full, "utf8"));
-			parsed.files = parsed.files.filter((f) => f !== "LICENSE-MIT");
-			fs.writeFileSync(full, `${JSON.stringify(parsed, null, 2)}\n`);
+			fs.rmSync(path.join(dir, `platforms/chelsea-core-${tag}/package.json`), {
+				force: true,
+			});
+			fs.rmSync(path.join(dir, `platforms/chelsea-core-${tag}/index.cjs`), {
+				force: true,
+			});
+			fs.rmSync(path.join(dir, `platforms/chelsea-core-${tag}/README.md`), {
+				force: true,
+			});
 		}
+		// JS loader changes only: index tweak + new native loader +
+		// the shipped native catalog. None of these is a native input.
+		fs.writeFileSync(
+			path.join(dir, "lib/index.cjs"),
+			'"use strict";\n// loader v2\n',
+		);
+		fs.mkdirSync(path.join(dir, "lib"), { recursive: true });
+		fs.writeFileSync(
+			path.join(dir, "lib/native.cjs"),
+			'"use strict";\n// native downloader\n',
+		);
+		fs.mkdirSync(path.join(dir, "native"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "native/catalog.json"), "{}\n");
 		const wfPath = path.join(dir, ".github/workflows/native-distribution.yml");
 		fs.writeFileSync(
 			wfPath,
@@ -217,6 +273,20 @@ test("native-reuse: packaging-only descendant passes, native change is rejected"
 			false,
 		);
 
+		// A further JS-loader-only change still must not trigger a
+		// native rebuild (the guard skips actual JS-only changes).
+		fs.writeFileSync(
+			path.join(dir, "lib/index.cjs"),
+			'"use strict";\n// loader v3\n',
+		);
+		git(dir, ["add", "-A"]);
+		git(dir, ["commit", "-q", "-m", "js loader only"]);
+		const jsOnlySha = git(dir, ["rev-parse", "HEAD"]);
+		assert.equal(
+			hasNativeInputChanges(dir, packagingSha, jsOnlySha).shouldRun,
+			false,
+		);
+
 		// A native engine change on top must fail closed on both the
 		// allowlist and the fingerprint.
 		fs.writeFileSync(path.join(dir, "engine/example.c"), "v2\n");
@@ -224,7 +294,7 @@ test("native-reuse: packaging-only descendant passes, native change is rejected"
 		git(dir, ["commit", "-q", "-m", "native change"]);
 		const nativeSha = git(dir, ["rev-parse", "HEAD"]);
 		assert.equal(
-			hasNativeInputChanges(dir, packagingSha, nativeSha).shouldRun,
+			hasNativeInputChanges(dir, jsOnlySha, nativeSha).shouldRun,
 			true,
 		);
 		assert.throws(

@@ -1,29 +1,26 @@
 name: Publish Package
 
-# Chelsea multiplatform npm release. Normal flow is automatic:
-# scripts/publish-package.sh (behind its CHELSEA_PUBLISH_GATE gate)
-# creates the annotated v<version> tag embedding source_run_id,
-# source_sha and release_sha, then creates the GitHub release with
-# the same metadata in its body. The release published event below
-# triggers this workflow with no extra manual publish command, no
-# native recompilation, and no separate dry-run workflow. Pushing a
-# tag alone still never publishes: only the published release (or an
-# explicit manual dispatch) starts a run, and every run fails closed
-# unless the exact-commit and native-reuse checks below pass.
+# Chelsea universal single-package npm release. Normal flow is
+# automatic: scripts/publish-package.sh (behind its
+# CHELSEA_PUBLISH_GATE gate) creates the annotated v<version> tag
+# embedding source_run_id, source_sha and release_sha, then creates
+# the GitHub release with the same metadata in its body. The release
+# published event below triggers this workflow with no extra manual
+# publish command, no native recompilation, and no separate dry-run
+# workflow. Pushing a tag alone still never publishes: only the
+# published release (or an explicit manual dispatch) starts a run,
+# and every run fails closed unless the exact-commit and
+# native-reuse checks below pass. Exactly one npm package exists in
+# this layout (`chelsea-core`); there are no platform packages.
 #
 # Manual dispatch is retained for dry-run rehearsal and recovery.
 # Dispatch from main and name the existing tag explicitly, so the
 # workflow file comes from main while the tree checked out and
-# published is the exact tagged commit (the existing v0.1.1 tag and
-# release are never moved or deleted by this recovery path):
+# published is the exact tagged commit (existing tags and releases
+# are never moved or deleted by this recovery path):
 #
 #   gh workflow run publish.yml --ref main -f confirm=dry-run -f dry_run=true -f source_run_id=50512867211
-#   gh workflow run publish.yml --ref main -f confirm=publish -f dry_run=false -f source_run_id=50512867211 -f release_tag=v0.1.1 -f expected_sha=c60eb02f164dcf8f8ee72090a0f15c8510cfcec5
-#
-# The already published v0.1.1 release cannot retrigger the release
-# event, and its tag annotation predates the source metadata lines,
-# so it is recovered only through the manual dispatch above with the
-# source run supplied explicitly as an input.
+#   gh workflow run publish.yml --ref main -f confirm=publish -f dry_run=false -f source_run_id=50512867211 -f release_tag=v0.1.2 -f expected_sha=<release-sha>
 #
 # Why the exact-commit check uses git ls-remote: when a run starts
 # from a tag ref, actions/checkout force-updates the local
@@ -47,36 +44,41 @@ name: Publish Package
 #      success, headSha matches the source SHA, source is the release
 #      commit or an ancestor of it, every changed file is in the
 #      exact reuse allowlist for this release, the native input
-#      fingerprint is unchanged, and package.json diffs are
-#      LICENSE-MIT removal only), then download its five
-#      chelsea-<tag> artifacts (linux-x64-glibc, linux-arm64-glibc,
-#      darwin-arm64, win32-x64, win32-arm64). For 0.1.1 the source is
-#      run 50512867211 at cafbd227ca6ea5c0f5a02bab14fd46135e5b1b1d and
-#      the five prebuilds are reused without recompilation; any
-#      native input change fails closed here instead. The assembled
-#      manifest.json records sourceSha, sourceRunId and releaseSha;
-#   3. assemble six tarballs with scripts/assemble-release.cjs (main
-#      JS shell plus five platform optional packages), auditing every
-#      staged slot, every SHA256SUMS, and every tarball file list.
-#      No tarball may contain ONNX weights (models stay GitHub release
-#      assets on models-v1, downloaded into the per-user cache) and
-#      the main tarball may contain no native binaries;
-#   4. publish the five platform packages first and the main package
-#      last, so the main package never becomes installable before the
-#      exact-version optionalDependencies it names exist. A rerun
-#      after a partial publish is safe: a package that already exists
-#      on npm is skipped only when the registry tarball download hashes
-#      to the assembled tarball SHA-256 in manifest.json; any other
-#      existing tarball fails closed and is never overwritten.
+#      fingerprint over actual compile/staging inputs is unchanged,
+#      and the release package.json satisfies the universal-package
+#      contract), then download its five chelsea-<tag> artifacts
+#      (linux-x64-glibc, linux-arm64-glibc, darwin-arm64, win32-x64,
+#      win32-arm64). For 0.1.2 the source is run 50512867211 at
+#      cafbd227ca6ea5c0f5a02bab14fd46135e5b1b1d and the five
+#      prebuilds are reused without recompilation; any native input
+#      change fails closed here instead. The assembled manifest.json
+#      records sourceSha, sourceRunId and releaseSha;
+#   3. rebuild the five deterministic native archives from those
+#      artifacts and hash-check them against native/catalog.json
+#      (scripts/build-native-assets.cjs --verify). Assets already on
+#      the immutable native-v1 release must match those pins exactly
+#      (size+digest) and are never overwritten; a missing asset is
+#      uploaded only from the hash-verified rebuild. Then assemble
+#      the single tarball with scripts/assemble-release.cjs,
+#      auditing every staged slot, every SHA256SUMS, and the
+#      tarball file list. The tarball may contain no ONNX weights
+#      (models stay GitHub release assets on models-v1) and no
+#      native binaries (prebuilds stay assets on native-v1, both
+#      downloaded into the per-user cache on first use);
+#   4. publish the one chelsea-core package. A rerun after a partial
+#      publish failure is safe: an already-published version is
+#      skipped only when the registry tarball download hashes to the
+#      assembled tarball SHA-256 in manifest.json; any other existing
+#      tarball fails closed and is never overwritten.
 #
 # Publishing uses npm OIDC trusted publishing only: id-token: write,
 # actions/setup-node with the npm registry URL, npm 11.5.1 or newer,
-# and no npm token environment variable anywhere in this workflow. A trusted
-# publisher must be configured on npmjs.com for each of the six
-# packages (organization fox3000foxy, repository chelsea-core,
-# workflow file publish.yml); see docs/release-models.md for the
-# exact owner commands. Chelsea code is MIT, Copyright (c) 2026
-# fox3000foxy (LICENSE); model weights keep their own licenses.
+# and no npm token environment variable anywhere in this workflow. A
+# trusted publisher must be configured on npmjs.com for the single
+# chelsea-core package (organization fox3000foxy, repository
+# chelsea-core, workflow file publish.yml); see docs/release-models.md
+# for the exact owner commands. Chelsea code is MIT, Copyright (c)
+# 2026 fox3000foxy (LICENSE); model weights keep their own licenses.
 
 on:
   # Automatic normal flow: scripts/publish-package.sh creates the
@@ -129,10 +131,14 @@ permissions:
 
 jobs:
   assemble:
-    name: Assemble release tarballs (exact commit)
+    name: Assemble release tarball (exact commit)
     runs-on: ubuntu-latest
+    # contents: write is used only by the verified native-asset
+    # upload step (missing native-v1 assets rebuilt from the source
+    # run and hash-checked against the catalog; existing assets are
+    # verified and never overwritten).
     permissions:
-      contents: read
+      contents: write
       actions: read
     outputs:
       version: ${{ steps.resolve.outputs.version }}
@@ -332,7 +338,7 @@ jobs:
           DRY_RUN: ${{ steps.resolve.outputs.dry_run }}
           VERSION: ${{ steps.resolve.outputs.version }}
         run: |
-          for name in chelsea-core chelsea-core-linux-x64-glibc chelsea-core-linux-arm64-glibc chelsea-core-darwin-arm64 chelsea-core-win32-x64 chelsea-core-win32-arm64; do
+          for name in chelsea-core; do
             if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
               found="$(npm view "${name}@${VERSION}" version 2>/dev/null)"
               if [ "$found" = "$VERSION" ]; then
@@ -395,6 +401,63 @@ jobs:
           done
           find artifacts -maxdepth 4 -type d | sort
 
+      # Rebuild the five deterministic archives from the verified
+      # source-run artifacts and hash-check them against the shipped
+      # native/catalog.json. Assets already on the immutable
+      # native-v1 release must match size+digest exactly and are
+      # never overwritten; only a missing asset is uploaded, and
+      # only from this hash-verified rebuild (never in dry-run mode).
+      - name: Build, verify and upload native-v1 assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ steps.resolve.outputs.dry_run }}
+        run: |
+          node scripts/build-native-assets.cjs --verify --artifacts-dir artifacts --catalog native/catalog.json --out native-dist
+          expected="$(node -e "const c=require('./native/catalog.json'); for (const [tag,p] of Object.entries(c.platforms)) console.log(p.asset+'\t'+p.bytes+'\t'+p.sha256)")"
+          assets=""
+          release_exists="true"
+          if ! assets="$(gh api "repos/${{ github.repository }}/releases/tags/native-v1" --jq '.assets[] | [.name, .size, .digest] | @tsv' 2>/dev/null)"; then
+            release_exists="false"
+            assets=""
+          fi
+          missing=""
+          while IFS="$(printf '\t')" read -r asset size digest; do
+            want="$(printf '%s\t%s\tsha256:%s' "$asset" "$size" "$digest")"
+            if printf '%s\n' "$assets" | grep -qx "$want"; then
+              echo "native-v1 asset verified: $asset"
+            elif printf '%s\n' "$assets" | grep -q "^$(printf '%s\t' "$asset")"; then
+              echo "::error::native-v1 asset $asset exists but size/digest differ from native/catalog.json. The native-v1 release is immutable; refusing to overwrite it. Rebuild the catalog from a verified source run instead (scripts/build-native-assets.cjs --generate-catalog)."
+              exit 1
+            else
+              missing="$missing $asset"
+            fi
+          done <<< "$expected"
+          if [ -n "$missing" ]; then
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "dry run: would upload verified native asset(s) to native-v1:$missing (skipped)."
+              exit 0
+            fi
+            HEAD_SHA="$(git rev-parse HEAD)"
+            if [ "$release_exists" != "true" ]; then
+              echo "native-v1 release does not exist yet; creating it at $HEAD_SHA"
+              gh release create native-v1 --repo "${{ github.repository }}" --target "$HEAD_SHA" --title "native-v1" --notes "Pinned chelsea-core native prebuild archives (chelsea-native-<tag>.tar.gz). SHA-256 pins: native/catalog.json in the npm package. Built deterministically from verified native-distribution artifacts; see scripts/build-native-assets.cjs."
+            fi
+            for asset in $missing; do
+              echo "uploading hash-verified asset $asset"
+              gh release upload native-v1 "native-dist/$asset" --repo "${{ github.repository }}"
+            done
+            gh release upload native-v1 native-dist/SHA256SUMS --repo "${{ github.repository }}" --clobber || gh release upload native-v1 native-dist/SHA256SUMS --repo "${{ github.repository }}"
+            echo "re-verifying native-v1 assets after upload:"
+            assets_after="$(gh api "repos/${{ github.repository }}/releases/tags/native-v1" --jq '.assets[] | [.name, .size, .digest] | @tsv')"
+            while IFS="$(printf '\t')" read -r asset size digest; do
+              want="$(printf '%s\t%s\tsha256:%s' "$asset" "$size" "$digest")"
+              printf '%s\n' "$assets_after" | grep -qx "$want" || { echo "::error::native-v1 asset $asset still missing/mismatched after verified upload."; exit 1; }
+              echo "native-v1 asset verified after upload: $asset"
+            done <<< "$expected"
+          else
+            echo "all native-v1 assets already present and verified against native/catalog.json"
+          fi
+
       - name: Assemble and audit release tarballs
         env:
           RUN_ID: ${{ steps.download.outputs.run_id }}
@@ -443,7 +506,7 @@ jobs:
           name: chelsea-release-tarballs
           path: release-dist
 
-      - name: Verify tarball checksums and order
+      - name: Verify tarball checksums and single-package manifest
         env:
           EXPECTED_SOURCE_SHA: ${{ needs.assemble.outputs.source_sha }}
           EXPECTED_SOURCE_RUN_ID: ${{ needs.assemble.outputs.source_run_id }}
@@ -461,6 +524,9 @@ jobs:
             if (m.releaseSha !== process.env.EXPECTED_RELEASE_SHA) problems.push('releaseSha ' + m.releaseSha + ' != ' + process.env.EXPECTED_RELEASE_SHA);
             if (m.commit !== process.env.EXPECTED_RELEASE_SHA) problems.push('commit ' + m.commit + ' != release ' + process.env.EXPECTED_RELEASE_SHA);
             if (m.nativeFingerprint !== process.env.EXPECTED_NATIVE_FINGERPRINT) problems.push('nativeFingerprint mismatch');
+            if (!Array.isArray(m.tarballs) || m.tarballs.length !== 1) problems.push('manifest must contain exactly one tarball (universal single package), got ' + (m.tarballs || []).length);
+            else if (m.tarballs[0].name !== 'chelsea-core') problems.push('single tarball must be chelsea-core, got ' + m.tarballs[0].name);
+            if (m.nativeTag !== 'native-v1') problems.push('nativeTag must be native-v1, got ' + m.nativeTag);
             if (problems.length) { console.error('::error::manifest source/release verification failed: ' + problems.join('; ')); process.exit(1); }
             console.log('manifest source/release/fingerprint verification OK');
           "
@@ -468,12 +534,12 @@ jobs:
       # No npm token anywhere in this job. npm detects the GitHub
       # OIDC environment and exchanges the id-token directly, and
       # generates provenance automatically for this public repository.
-      # Order comes from manifest.json: five platform packages first,
-      # the main chelsea-core package last. Partial-publish safety:
-      # before publishing each package the registry is queried; an
-      # existing version is skipped only when the downloaded registry
-      # tarball hashes to the assembled SHA-256, and any mismatch or
-      # unknown registry state fails closed without overwriting.
+      # Exactly one package is published (chelsea-core); the loop
+      # below iterates the single manifest tarball. Rerun safety:
+      # before publishing, the registry is queried; an existing
+      # version is skipped only when the downloaded registry tarball
+      # hashes to the assembled SHA-256, and any mismatch or unknown
+      # registry state fails closed without overwriting.
       # Release events always arrive with dry_run=false here because
       # the assemble job outputs the effective value computed by its
       # resolve step (manual runs may set dry_run=true to rehearse).
@@ -533,4 +599,4 @@ jobs:
               echo "published ${pname}@${pversion}"
             fi
           done
-          echo "publish loop done (dry_run=${DRY_RUN}): missing packages handled in manifest order with the main package last, identical existing packages skipped, nothing overwritten."
+          echo "publish done (dry_run=${DRY_RUN}): the single chelsea-core package was published (or a dry run rehearsed it), identical existing versions are skipped by SHA-256 proof, nothing is ever overwritten."

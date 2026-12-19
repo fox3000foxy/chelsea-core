@@ -6,10 +6,12 @@
  * does all DSP/ONNX work; this package adds loading, validation, and
  * (for `Chelsea`) worker-thread serialization only.
  *
- * NOTE: 0.1.0 models-v1 distribution — the npm tarball carries no
- * ONNX weights (only models/catalog.json pins + license texts);
- * models download on first use from the GitHub release `models-v1`
- * into the per-user cache. Chelsea's own code is MIT
+ * NOTE: universal-package distribution. The npm tarball carries no
+ * ONNX weights and no native binaries (only models/catalog.json and
+ * native/catalog.json pins plus license texts). Models download on
+ * first use from the GitHub release `models-v1` and the host native
+ * prebuild from `native-v1`, both into the per-user cache (SHA-256
+ * verified, offline reuse). Chelsea's own code is MIT
  * (Copyright (c) 2026 fox3000foxy, see LICENSE); model weights keep
  * their own licenses (models/LICENSES.md).
  */
@@ -123,6 +125,40 @@ export interface ChelseaOptions {
 	downloadTimeoutMs?: number;
 	/** Cross-process download-lock wait cap, ms (default 900000). */
 	lockTimeoutMs?: number;
+	/**
+	 * Native prebuild archive base URL override (default: shipped
+	 * `native/catalog.json` `download.baseUrl`, the GitHub release
+	 * `native-v1`; `$CHELSEA_NATIVE_BASE_URL` also honoured). Ignored
+	 * with an explicit `addon`.
+	 */
+	nativeBaseUrl?: string;
+	/**
+	 * Native release tag / cache subdirectory override (default
+	 * `native-v1` from the shipped catalog).
+	 */
+	nativeTag?: string;
+	/**
+	 * Native catalog override for tests: a path to a catalog JSON
+	 * file or a pre-parsed catalog object. Defaults to the packaged
+	 * `native/catalog.json`.
+	 */
+	nativeCatalog?: string | object;
+	/**
+	 * Allow first-use native prebuild downloads (default true;
+	 * `$CHELSEA_DOWNLOAD_NATIVE=0` disables). When false and no
+	 * usable cached/staged prebuild exists, creation fails with an
+	 * actionable ChelseaError. Explicit overrides are unaffected.
+	 */
+	downloadNative?: boolean;
+	/**
+	 * Host platform overrides used only for native prebuild
+	 * selection (testing unsupported hosts). Omit on real hosts.
+	 */
+	nativePlatform?: string;
+	/** Host arch override for native prebuild selection (testing). */
+	nativeArch?: string;
+	/** Host libc override for native prebuild selection (testing). */
+	nativeLibc?: string;
 }
 
 /** Options-object form of Chelsea.create()/new ChelseaSync(). */
@@ -667,8 +703,80 @@ export function createChelseaSync(
 ): ChelseaSync;
 export function createChelseaSync(options: ChelseaCreateOptions): ChelseaSync;
 
+/** One pinned file inside a native platform slot. */
+export interface NativeFilePin {
+	file: string;
+	bytes: number;
+	sha256: string;
+}
+
+/** One pinned platform archive from `native/catalog.json`. */
+export interface NativePlatformPin {
+	tag: string;
+	os: string;
+	cpu: string;
+	libc: string | null;
+	asset: string;
+	bytes: number;
+	sha256: string;
+	files: NativeFilePin[];
+}
+
+/** Detected native platform tag plus its catalog pin facts. */
+export interface NativePlatformInfo {
+	/** Platform tag, for example `"linux-x64-glibc"`. */
+	tag: string;
+	/** Node `process.platform` value. */
+	platform: string;
+	/** Node `process.arch` value. */
+	arch: string;
+	/** Detected libc (`"glibc"`/`"musl"` on Linux, else null). */
+	libc: string | null;
+}
+
 /**
- * Resolve the `chelsea_node.node` path or throw ChelseaError.
+ * Detect the supported native platform tag for this host (with the
+ * testing overrides from ChelseaOptions) or throw ChelseaError
+ * naming the supported tags. Never touches the network.
+ */
+export function detectNativeTag(
+	options?: ChelseaOptions,
+): NativePlatformInfo & { pin: NativePlatformPin };
+
+/**
+ * Cached native slot directory for a detected platform tag
+ * (`<cacheRoot>/native-v1/<tag>`; pure path math, creates nothing).
+ */
+export function getCachedNativeDir(
+	options: ChelseaOptions | undefined,
+	platformTag: string,
+): string;
+
+/**
+ * Ensure the pinned native prebuild for this host is present and
+ * verified in the cache slot, downloading and safely extracting the
+ * pinned archive on first use (asynchronous, in-process). A
+ * complete verified cache resolves with zero network access.
+ *
+ * @param options Download/cache options.
+ * @returns Absolute cached slot directory (contains chelsea_node.node).
+ * @throws ChelseaError when the platform is unsupported, downloading
+ *   is disabled, or any download/verification fails.
+ */
+export function ensureNativeDownloaded(
+	options?: ChelseaOptions,
+): Promise<string>;
+
+/**
+ * Synchronous form of {@link ensureNativeDownloaded} (cold caches are
+ * filled by a bounded child-process downloader).
+ */
+export function ensureNativeDownloadedSync(options?: ChelseaOptions): string;
+
+/**
+ * Resolve the `chelsea_node.node` path locally (never touches the
+ * network) or throw ChelseaError. `Chelsea.create` and
+ * `new ChelseaSync` add the first-use prebuild download on top.
  *
  * @param override Explicit path or options object; must exist when given.
  * @returns Absolute path of an existing addon binary.

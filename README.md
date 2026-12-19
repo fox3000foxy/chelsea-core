@@ -13,7 +13,7 @@ The engine is written in C++ and exposes a C API with Node.js, Python and Kotlin
 - Seven built-in voices and support for custom MeanVC2 embeddings
 - Synchronous and asynchronous APIs
 - Web Streams support in Node.js
-- Automatic model downloads and offline caching in Node.js
+- Automatic model and native-prebuild downloads with offline caching in Node.js (one universal npm package, no install scripts)
 
 ## Installation
 
@@ -21,17 +21,19 @@ The engine is written in C++ and exposes a C API with Node.js, Python and Kotlin
 npm install chelsea-core
 ```
 
-Version 0.1.1 is a multiplatform release for Node.js 18 or later. The main `chelsea-core` package contains the JavaScript loader and depends on one exact-version platform package per desktop target through `optionalDependencies`. npm installs only the package matching your host, and the loader loads `chelsea_node.node` from that package.
+Version 0.1.2 is a universal release for Node.js 18 or later: there is exactly one npm package, `chelsea-core`, for every supported host. The tarball contains only the JavaScript loader, the pinned model and native catalogs, and license texts. It has no install scripts and never compiles anything on install.
 
-| Platform | Platform package |
+On first use, the package downloads the model weights and the native prebuild for your platform from the dedicated GitHub releases (`models-v1` and `native-v1`), verifies their SHA-256 checksums, and stores them in the per-user cache (`~/.cache/chelsea-core/`). Later runs reuse the cache offline. Supported prebuilds:
+
+| Platform | Native tag |
 | --- | --- |
-| Linux x64 (glibc) | `chelsea-core-linux-x64-glibc` |
-| Linux arm64 (glibc) | `chelsea-core-linux-arm64-glibc` |
-| macOS arm64 | `chelsea-core-darwin-arm64` |
-| Windows x64 | `chelsea-core-win32-x64` |
-| Windows arm64 | `chelsea-core-win32-arm64` |
+| Linux x64 (glibc) | `linux-x64-glibc` |
+| Linux arm64 (glibc) | `linux-arm64-glibc` |
+| macOS arm64 | `darwin-arm64` |
+| Windows x64 | `win32-x64` |
+| Windows arm64 | `win32-arm64` |
 
-Do not install a platform package directly. Install `chelsea-core` and let npm select the matching optional package. Unsupported hosts (for example macOS x64 or Linux musl) get no prebuilt binary and must build from source, as described below. See [native distribution](docs/distribution.md) for the verification status of each target.
+Unsupported hosts (for example macOS x64 or Linux musl) get a clear error naming the supported tags and must build the addon from source and pass it via `options.addon` / `$CHELSEA_ADDON`, as described below. See [native distribution](docs/distribution.md) for the verification status of each target.
 
 ## Usage
 
@@ -106,7 +108,7 @@ Use `listBuiltinEmbeddings()` to enumerate the available voices. Custom voices u
 
 ## Models
 
-The npm package does not include ONNX weights. On first use, Chelsea downloads the five required models from the [models-v1 release](https://github.com/fox3000foxy/chelsea-core/releases/tag/models-v1), verifies their SHA-256 checksums and stores them in `~/.cache/chelsea-core/models-v1/` (or under `$XDG_CACHE_HOME`). Subsequent runs can work offline.
+The npm package does not include ONNX weights or native binaries. On first use, Chelsea downloads the five required models from the [models-v1 release](https://github.com/fox3000foxy/chelsea-core/releases/tag/models-v1) and the native prebuild for your platform from the [native-v1 release](https://github.com/fox3000foxy/chelsea-core/releases/tag/native-v1), verifies their SHA-256 checksums, and stores them in `~/.cache/chelsea-core/models-v1/` and `~/.cache/chelsea-core/native-v1/<tag>/` (or under `$XDG_CACHE_HOME`). Subsequent runs can work offline. An explicit addon path (`options.addon` / `$CHELSEA_ADDON`) always wins over the downloaded prebuild and is used exactly as given.
 
 To use an existing model directory:
 
@@ -121,7 +123,10 @@ The directory must contain `fbank.onnx`, `asr.onnx`, `gtm.onnx`, `dit.onnx` and 
 | `CHELSEA_MODELS` | Custom model directory |
 | `CHELSEA_CACHE_DIR` | Override the cache directory |
 | `CHELSEA_MODELS_BASE_URL` | Override the model download URL |
-| `CHELSEA_DOWNLOAD_MODELS=0` | Disable automatic downloads |
+| `CHELSEA_DOWNLOAD_MODELS=0` | Disable automatic model downloads |
+| `CHELSEA_NATIVE_BASE_URL` | Override the native prebuild download URL |
+| `CHELSEA_DOWNLOAD_NATIVE=0` | Disable automatic native prebuild downloads |
+| `CHELSEA_ADDON` | Explicit `chelsea_node.node` path (bypasses the downloaded prebuild) |
 | `CHELSEA_MODELS_SILENT=1` | Disable download progress |
 
 ## Other bindings

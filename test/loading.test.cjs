@@ -52,51 +52,82 @@ test("loading: default search finds the staged addon when present", () => {
 	assert.equal((getAbiVersion() >> 16) & 0xff, 1);
 });
 
-test("loading: optional platform package wins over local slot when installed", () => {
-	// Simulate an installed platform optional package (0.1.1 layout) by
-	// staging a minimal chelsea-core-<host-tag> package in the repo
-	// node_modules, where require.resolve from lib/index.cjs finds it.
-	// Only resolution is asserted here (no binary load), and the fake
-	// package is removed afterwards.
+test("loading: verified cache slot resolves locally; corrupt cache does not", () => {
+	// Universal layout: there are no platform packages. A complete,
+	// pin-matching cache slot (native-v1/<tag>/ under the cache root)
+	// is picked by the local-only resolveAddonPath with no network.
+	// Only resolution is asserted here (no binary load).
+	const crypto = require("node:crypto");
+	const os = require("node:os");
 	const platArch = `${process.platform}-${process.arch}`;
 	const tag = process.platform === "linux" ? `${platArch}-glibc` : platArch;
-	if (
-		![
-			"linux-x64-glibc",
-			"linux-arm64-glibc",
-			"darwin-arm64",
-			"win32-x64",
-			"win32-arm64",
-		].includes(tag)
-	) {
-		return; // hosts without a 0.1.1 platform package
-	}
-	const fakeRoot = path.join(
-		__dirname,
-		"..",
-		"node_modules",
-		`chelsea-core-${tag}`,
+	const [osName, cpuName, libcName] = tag.split("-");
+	const addonBytes = Buffer.from("fake addon bytes (resolution test only)");
+	const companionBytes = Buffer.from("fake companion bytes");
+	/**
+	 * @param {Buffer} buf Bytes to hash.
+	 * @returns {{ bytes: number, sha256: string }} Pin.
+	 */
+	const pin = (buf) => ({
+		bytes: buf.length,
+		sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+	});
+	const catalog = {
+		schema_version: 1,
+		download: { tag: "native-v1-test", baseUrl: "" },
+		platforms: {
+			[tag]: {
+				os: osName,
+				cpu: cpuName,
+				libc: libcName || null,
+				asset: `chelsea-native-${tag}.tar.gz`,
+				bytes: 10,
+				sha256: "0".repeat(64),
+				files: [
+					{ file: "chelsea_node.node", ...pin(addonBytes) },
+					{ file: "libfake.so.2", ...pin(companionBytes) },
+				],
+			},
+		},
+	};
+	const cacheDir = fs.mkdtempSync(
+		path.join(os.tmpdir(), "chelsea-load-cache-"),
 	);
-	const fakeAddon = path.join(fakeRoot, "prebuilds", tag, "chelsea_node.node");
-	const existedBefore = fs.existsSync(fakeRoot);
-	if (existedBefore) return; // real installation present; do not disturb it
+	const slotDir = path.join(cacheDir, "native-v1-test", tag);
+	const cachedAddon = path.join(slotDir, "chelsea_node.node");
+	fs.mkdirSync(slotDir, { recursive: true });
+	fs.writeFileSync(cachedAddon, addonBytes);
+	fs.writeFileSync(path.join(slotDir, "libfake.so.2"), companionBytes);
 	// CI model-backed jobs set CHELSEA_ADDON to their built addon, which
-	// correctly wins over every search path. Clear it for this assertion
-	// (and restore it afterwards) so the optional-package path is tested.
+	// correctly wins over every search path. Clear it for these
+	// assertions (and restore it afterwards) so the cache path is tested.
 	const prevAddonEnv = process.env.CHELSEA_ADDON;
+	const options = {
+		cacheDir,
+		nativeCatalog: catalog,
+		nativePlatformTag: tag,
+	};
 	try {
 		delete process.env.CHELSEA_ADDON;
-		fs.mkdirSync(path.dirname(fakeAddon), { recursive: true });
-		fs.writeFileSync(
-			path.join(fakeRoot, "package.json"),
-			JSON.stringify({ name: `chelsea-core-${tag}`, version: "0.1.1" }),
-		);
-		fs.writeFileSync(fakeAddon, "not a real binary (resolution test only)");
-		assert.equal(resolveAddonPath(), fakeAddon);
+		assert.equal(resolveAddonPath(options), cachedAddon);
+		// Corrupt the cache slot (wrong bytes, same names): local
+		// resolution must NOT return the corrupt cached addon. It
+		// falls through to a dev slot when one is staged, else fails
+		// with the clear "Cannot find chelsea_node.node" error.
+		fs.writeFileSync(cachedAddon, "corrupt bytes that do not match the pin");
+		try {
+			const resolved = resolveAddonPath(options);
+			assert.notEqual(resolved, cachedAddon);
+		} catch (e) {
+			assert.match(
+				e instanceof Error ? e.message : String(e),
+				/Cannot find chelsea_node\.node/,
+			);
+		}
 	} finally {
 		if (prevAddonEnv === undefined) delete process.env.CHELSEA_ADDON;
 		else process.env.CHELSEA_ADDON = prevAddonEnv;
-		fs.rmSync(fakeRoot, { recursive: true, force: true });
+		fs.rmSync(cacheDir, { recursive: true, force: true });
 	}
 });
 

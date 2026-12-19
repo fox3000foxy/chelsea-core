@@ -223,34 +223,43 @@ approved models-v1 set.
 
 ## Node loading (`chelsea-core`)
 
-`lib/index.cjs` resolves (first existing wins, explicit overrides
-must exist): `$CHELSEA_ADDON` / `options.addon`, then the optional
-platform package installed for the host tag
-(`chelsea-core-<tag>/prebuilds/<tag>/chelsea_node.node`, resolved with
-`require.resolve`), then the dev-checkout slots
+`lib/index.cjs` (via `lib/native.cjs`) resolves (first wins,
+explicit overrides must exist and are used exactly as given, with
+no download): `$CHELSEA_ADDON` / `options.addon`, then the verified
+cache slot (`<cache>/native-v1/<tag>/`, fully size+SHA-256 checked,
+offline reuse), then the dev-checkout slots
 `prebuilds/linux-<arch>-glibc/`, `prebuilds/linux-<arch>-musl/`,
 `prebuilds/<platform>-<arch>/`, `prebuilds/chelsea_node.node`,
-`build/Release/...`, and the package root. Resolution is always
-filtered to the host `process.platform-arch`, so another platform's
-binary can never load.
+`build/Release/...`, and the package root. When none of those
+exists, `Chelsea.create` (async, in-process) and `ChelseaSync`
+(bounded child process, `lib/download-native.cjs`) download the
+pinned `chelsea-native-<tag>.tar.gz` archive from the dedicated
+GitHub release `native-v1`, verify its size+SHA-256 against
+`native/catalog.json`, safely extract it (bare regular files only;
+traversal, symlinks, unexpected or duplicate entries, and pin
+mismatches all fail closed), byte-verify every extracted file,
+and atomically publish the slot under the same cross-process lock
+pattern as the model cache. Resolution is always filtered to the
+host platform/libc (`process.platform`/`process.arch` plus libc
+detection), so another platform's binary can never load;
+unsupported hosts (macOS x64, Linux musl, and others) fail before
+any network access with an error naming the supported tags.
 
-For 0.1.1 the npm layout is the usual `optionalDependencies` pattern.
-The main `chelsea-core` package is a cross-platform JavaScript shell
-with no `os`/`cpu`/`libc` restriction and no native binaries in its
-tarball. Five platform packages (`chelsea-core-linux-x64-glibc`,
-`chelsea-core-linux-arm64-glibc`, `chelsea-core-darwin-arm64`,
-`chelsea-core-win32-x64`, `chelsea-core-win32-arm64`) each carry one
-audited prebuild slot plus the MIT and third-party notices, pin their
-own `os`/`cpu`/`libc`, and share the exact main-package version.
-`scripts/assemble-release.cjs` enforces that contract, audits every
-slot and tarball, and is the only assembly path the publish workflow
-uses. A single monolithic tarball with all five slots was rejected
-for 0.1.1: the slots total roughly 315 MB unpacked (the darwin slot
-alone is 152 MB before compression, including three identical ONNX
-Runtime dylib copies staged by the upstream symlink layout), which
-risks the npm registry payload limit that previously rejected the
-220 MB model tarball with HTTP 413. Per-platform tarballs assembled
-from the exact-commit CI artifacts measured 20 MB to 55 MB.
+For 0.1.2 the npm layout is one universal `chelsea-core` package
+for every host: no `os`/`cpu`/`libc` restriction, no
+`optionalDependencies`, no platform packages, no install scripts,
+and no native binaries in the tarball (130 kB). The five audited
+prebuild slots (roughly 315 MB unpacked in total, the darwin slot
+alone 152 MB including three identical ONNX Runtime dylib copies)
+ship as the five pinned `native-v1` GitHub release archives
+(about 20 MB to 68 MB compressed each) instead, which keeps the
+npm payload far below the registry limit that previously rejected
+the 220 MB model tarball with HTTP 413. `scripts/assemble-release.cjs`
+enforces that contract and audits every slot and the single
+tarball; `scripts/build-native-assets.cjs` rebuilds the archives
+deterministically from verified CI artifacts and generates or
+verifies the catalog pins. The publish workflow is the only
+assembly path used for releases.
 
 Darwin staging correction (0.1.1): `scripts/stage-prebuild.sh` now
 also stages `libchelsea.2.dylib` next to `libchelsea.dylib`. Both the
@@ -446,33 +455,41 @@ passed on that runner; it does not claim listening tests or Node
 inference runs on Windows/macOS/Linux-arm64 (the model-backed Node
 suite runs on Linux x64 in the test battery).
 
-Release assembly (0.1.1): `.github/workflows/publish.yml` is manual
-only (`workflow_dispatch` with `confirm`, `dry_run`, `source_run_id`
-and optional `source_sha` inputs). In publish mode it verifies that
-tag `v<version>` points at the dispatched release commit, verifies
-the explicitly selected native-distribution source run with
+Release assembly (0.1.2, universal single package):
+`scripts/publish-package.sh` creates the annotated `v<version>` tag
+and the GitHub release, and the release published event triggers
+`.github/workflows/publish.yml` automatically (manual dispatch
+remains for dry-run rehearsal and recovery; there is no separate
+dry-run workflow). In publish mode the workflow verifies that tag
+`v<version>` points at the dispatched release commit, verifies the
+explicitly selected native-distribution source run with
 `scripts/verify-native-reuse.cjs` (correct workflow, completed
 success, source SHA is the release commit or an ancestor of it,
-exact changed-file allowlist, unchanged native input fingerprint,
-package.json diffs limited to LICENSE-MIT removal), downloads its
-five `chelsea-<tag>` artifacts, and runs
-`scripts/assemble-release.cjs --artifacts-dir artifacts` to pack and
-audit the six tarballs. The manifest records both source and
-release SHAs. For 0.1.1 the source run is 50512867211 at
+exact changed-file allowlist, unchanged native input fingerprint
+over actual compile/staging inputs, universal-package contract),
+downloads its five `chelsea-<tag>` artifacts, rebuilds the five
+native archives and hash-checks them against `native/catalog.json`
+(uploading only a missing asset, never overwriting the immutable
+`native-v1` release), and runs
+`scripts/assemble-release.cjs --artifacts-dir artifacts` to pack
+and audit the one tarball. The manifest records both source and
+release SHAs. For 0.1.2 the source run is 50512867211 at
 `cafbd227ca6ea5c0f5a02bab14fd46135e5b1b1d`; the five prebuilds are
 reused without recompilation, and any native input change fails
 closed and requires a fresh native-distribution dispatch. It then
-publishes the five platform packages first and the main package
-last via npm OIDC trusted publishing (no `NODE_AUTH_TOKEN` anywhere
-in the workflow). `dry_run=true` with `confirm=dry-run` runs the
-identical assembly and audit plus `npm publish --dry-run` for every
-tarball, and publishes nothing.
+publishes the single `chelsea-core` package via npm OIDC trusted
+publishing (no `NODE_AUTH_TOKEN` anywhere in the workflow).
+`dry_run=true` with `confirm=dry-run` runs the identical assembly
+and audit plus `npm publish --dry-run`, and publishes nothing.
 `scripts/publish-package.sh --dry-run --source-run-id 50512867211`
 rehearses the local half of this flow (clean tree, contract, pack
-audit, duplicate tag, already-published and verified-reuse checks)
-without creating a tag or release. The native-distribution push
-and PR paths list native inputs only, and its guard job skips the
-compile matrix for packaging-only diffs.
+audit, duplicate tag, already-published, models-v1/native-v1 asset
+and verified-reuse checks) without creating a tag or release. The
+native-distribution push and PR paths list native inputs only
+(`lib/**` JS loader changes are excluded: they cannot change a
+compiled binary), and its guard job skips the compile matrix for
+packaging-only and JS-only diffs while always running for actual
+native changes.
 
 ## Phase 8 local validation (2026-12-19, this host)
 

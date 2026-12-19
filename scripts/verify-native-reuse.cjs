@@ -18,17 +18,26 @@
  *      whose head_sha matches the source SHA;
  *   2. the source SHA must be the release SHA or an ancestor of it;
  *   3. every file changed between source and release must be in the
- *      exact allowlist below for this release (native trees, lib/,
+ *      exact allowlist below for this release (native trees,
  *      python/ and staging scripts are not listed);
- *   4. a fingerprint over the native build inputs must be identical
- *      at source and release. The fingerprint covers blob IDs under
- *      engine/, lib/, python/, models/, the platform index.cjs
- *      loaders, .gitattributes, and the build-relevant parts of the
- *      native-distribution workflow (its top-level env block and its
- *      jobs.native definition with job-level needs/if lines removed,
- *      so trigger-path and guard edits alone do not change it);
- *   5. the six package.json files (root plus five platform templates)
- *      may differ only by removal of the LICENSE-MIT files entry.
+ *   4. a fingerprint over the actual native build inputs must be
+ *      identical at source and release. The fingerprint covers blob
+ *      IDs under engine/ and python/, models/, .gitattributes, the
+ *      fetch/stage/audit scripts, and the build-relevant parts of
+ *      the native-distribution workflow (its top-level env block and
+ *      its jobs.native definition with job-level needs/if lines
+ *      removed, so trigger-path and guard edits alone do not change
+ *      it). The JavaScript loader under lib/** is deliberately NOT
+ *      a fingerprint input: it only resolves, downloads, verifies,
+ *      and extracts the already-built prebuild at runtime, so a
+ *      loader change cannot alter what the native jobs compile or
+ *      stage. That is what lets the universal-package loader migrate
+ *      without weakening the fingerprint over every input that can
+ *      change a compiled binary;
+ *   5. the release package.json must satisfy the universal-package
+ *      contract (MIT, no os/cpu/libc, no optionalDependencies, ships
+ *      native/catalog.json, no prebuilds/) and the five deleted
+ *      platform package templates must stay deleted.
  *
  * Any mismatch fails closed: callers must then dispatch a fresh
  * native-distribution run at the release commit instead of reusing
@@ -55,11 +64,13 @@ const NATIVE_WORKFLOW = ".github/workflows/native-distribution.yml";
 
 /**
  * Exact files allowed to differ between the source commit of a reused
- * run and the release commit for 0.1.1. This is the LICENSE-MIT
- * consolidation set plus the reuse tooling for this release. Adding
- * a native build input here does not make it reusable on its own:
- * the fingerprint check below still fails if the file content that
- * reaches the compiler or staging step changed.
+ * run and the release commit. This is the LICENSE-MIT consolidation
+ * set, the reuse tooling, and the universal-package migration (the
+ * JavaScript loader/download/extraction code and the removal of the
+ * platform npm packages). Adding a native build input here does not
+ * make it reusable on its own: the fingerprint check below still
+ * fails if the file content that reaches the compiler or staging
+ * step changed.
  */
 const REUSE_ALLOWLIST = new Set([
 	".github/ISSUE_TEMPLATE/bug_report.yml",
@@ -67,40 +78,67 @@ const REUSE_ALLOWLIST = new Set([
 	".github/dependabot.yml",
 	".github/workflows/native-distribution.yml",
 	".github/workflows/publish.yml",
+	".github/workflows/test-battery.yml",
 	".gitignore",
 	"CODE_OF_CONDUCT.md",
 	"CONTRIBUTING.md",
 	"CREDITS.md",
 	"LICENSE-MIT",
+	"README.md",
 	"ROADMAP.md",
 	"SECURITY.md",
 	"THIRD_PARTY_NOTICES.md",
 	"docs/distribution.md",
 	"docs/release-models.md",
 	"eslint.config.ts",
+	"index.d.ts",
+	"lib/download-native.cjs",
+	"lib/index.cjs",
+	"lib/models.cjs",
+	"lib/native.cjs",
+	"native/catalog.json",
 	"package.json",
+	"platforms/chelsea-core-darwin-arm64/README.md",
+	"platforms/chelsea-core-darwin-arm64/index.cjs",
 	"platforms/chelsea-core-darwin-arm64/package.json",
+	"platforms/chelsea-core-linux-arm64-glibc/README.md",
+	"platforms/chelsea-core-linux-arm64-glibc/index.cjs",
 	"platforms/chelsea-core-linux-arm64-glibc/package.json",
+	"platforms/chelsea-core-linux-x64-glibc/README.md",
+	"platforms/chelsea-core-linux-x64-glibc/index.cjs",
 	"platforms/chelsea-core-linux-x64-glibc/package.json",
+	"platforms/chelsea-core-win32-arm64/README.md",
+	"platforms/chelsea-core-win32-arm64/index.cjs",
 	"platforms/chelsea-core-win32-arm64/package.json",
+	"platforms/chelsea-core-win32-x64/README.md",
+	"platforms/chelsea-core-win32-x64/index.cjs",
 	"platforms/chelsea-core-win32-x64/package.json",
 	"scripts/assemble-release.cjs",
+	"scripts/build-native-assets.cjs",
 	"scripts/pack-smoke.cjs",
 	"scripts/prepack-audit.cjs",
 	"scripts/publish-package.sh",
 	"scripts/verify-native-reuse.cjs",
+	"test/loading.test.cjs",
+	"test/model-download.test.cjs",
+	"test/native-download.test.cjs",
 	"test/native-reuse.test.cjs",
 ]);
 
 /**
  * Paths whose blob IDs feed the native fingerprint, in addition to
  * the build-relevant native-distribution workflow segment. These are
- * the inputs that can change a compiled binary, a staged prebuild
- * slot, or the loaders that resolve it.
+ * ONLY the inputs that can change a compiled binary or a staged
+ * prebuild slot. The JavaScript loader under lib/** and the shipped
+ * native/catalog.json are distribution metadata: they resolve and
+ * verify the staged bytes at runtime but never reach the compiler
+ * or the staging step, so they stay out of the fingerprint (and out
+ * of the allowlist's native protection). Every path that feeds
+ * cmake, fetch-deps, stage-prebuild, or the artifact/model/wheel
+ * audits remains fingerprinted exactly as before.
  */
 const NATIVE_INPUT_PATHS = [
 	"engine",
-	"lib",
 	"python",
 	"scripts/fetch-deps.sh",
 	"scripts/stage-prebuild.sh",
@@ -112,15 +150,15 @@ const NATIVE_INPUT_PATHS = [
 	"models/catalog.json",
 	"models/LICENSES.md",
 	"models/SHA256SUMS",
-	"platforms/chelsea-core-darwin-arm64/index.cjs",
-	"platforms/chelsea-core-linux-arm64-glibc/index.cjs",
-	"platforms/chelsea-core-linux-x64-glibc/index.cjs",
-	"platforms/chelsea-core-win32-arm64/index.cjs",
-	"platforms/chelsea-core-win32-x64/index.cjs",
 ];
 
-const PACKAGING_JSON_FILES = [
-	"package.json",
+const PACKAGING_JSON_FILES = ["package.json"];
+
+/**
+ * Platform npm package templates deleted by the universal-package
+ * migration. They must not exist at the release commit.
+ */
+const PLATFORM_PACKAGE_FILES = [
 	"platforms/chelsea-core-darwin-arm64/package.json",
 	"platforms/chelsea-core-linux-arm64-glibc/package.json",
 	"platforms/chelsea-core-linux-x64-glibc/package.json",
@@ -245,9 +283,12 @@ function extractNativeWorkflowBuildSegment(text) {
  */
 function isNativePath(file) {
 	if (file.startsWith("engine/")) return true;
-	if (file.startsWith("lib/")) return true;
 	if (file.startsWith("python/")) return true;
-	if (/^platforms\/chelsea-core-[^/]+\/index\.cjs$/.test(file)) return true;
+	// lib/** is the JavaScript loader/downloader: it never reaches
+	// the compiler or staging step, so a JS-only change must not
+	// trigger a native rebuild (the guard relies on this). Native
+	// inputs under lib/ do not exist; anything compiled lives in
+	// engine/ (fingerprinted above).
 	return NATIVE_EXACT_PATHS.has(file);
 }
 
@@ -366,34 +407,72 @@ function stripLicenseMitFromFiles(pkg) {
 }
 
 /**
- * Check that the six package.json files differ between source and
- * release only by removal of the LICENSE-MIT files entry.
+ * Check the universal-package contract at the release commit: the
+ * root package.json is MIT, cross-platform (no os/cpu/libc), has no
+ * optionalDependencies (platform npm packages are gone), ships
+ * native/catalog.json, and packs no prebuilds/; and the deleted
+ * platform templates really are deleted. The source commit is the
+ * historical six-package layout and is intentionally unconstrained
+ * here (the allowlist + fingerprint above guard what may change).
  *
  * @param {string} cwd Working directory for git.
  * @param {string} sourceSha Source commit.
  * @param {string} releaseSha Release commit.
- * @returns {string[]} Problems (empty when the diff is packaging-only).
+ * @returns {string[]} Problems (empty when the contract holds).
  */
 function packagingJsonProblems(cwd, sourceSha, releaseSha) {
+	void sourceSha;
 	const problems = [];
-	for (const file of PACKAGING_JSON_FILES) {
-		let before;
-		let after;
-		try {
-			before = JSON.parse(gitShow(cwd, sourceSha, file));
-			after = JSON.parse(gitShow(cwd, releaseSha, file));
-		} catch (e) {
+	let after;
+	try {
+		after = JSON.parse(gitShow(cwd, releaseSha, "package.json"));
+	} catch (e) {
+		problems.push(
+			`package.json: cannot read release package.json (${e instanceof Error ? e.message : e})`,
+		);
+		return problems;
+	}
+	if (after.license !== "MIT") {
+		problems.push(
+			`package.json: license must be MIT at release, got ${JSON.stringify(after.license)}`,
+		);
+	}
+	if (!/^\d+\.\d+\.\d+$/.test(String(after.version || ""))) {
+		problems.push(`package.json: version must be x.y.z, got ${after.version}`);
+	}
+	for (const field of ["os", "cpu", "libc"]) {
+		if (after[field] !== undefined) {
 			problems.push(
-				`${file}: cannot read package.json at source or release (${e instanceof Error ? e.message : e})`,
+				`package.json: "${field}" must be absent on the universal package`,
 			);
-			continue;
 		}
-		if (
-			stableStringify(stripLicenseMitFromFiles(before)) !==
-			stableStringify(stripLicenseMitFromFiles(after))
-		) {
+	}
+	const optional = after.optionalDependencies || {};
+	if (Object.keys(optional).length > 0) {
+		problems.push(
+			`package.json: optionalDependencies must be absent/empty in the universal layout (found: ${Object.keys(optional).join(", ")})`,
+		);
+	}
+	const files = Array.isArray(after.files) ? after.files : [];
+	if (!files.includes("native/catalog.json")) {
+		problems.push(
+			'package.json: "files" must include native/catalog.json (the pinned prebuild catalog ships in the tarball)',
+		);
+	}
+	if (files.some((f) => String(f).startsWith("prebuilds"))) {
+		problems.push(
+			'package.json: "files" must not include prebuilds/ (native binaries are downloaded on first use, never packed)',
+		);
+	}
+	for (const file of PLATFORM_PACKAGE_FILES) {
+		const probe = spawnSync(
+			"git",
+			["cat-file", "-e", `${releaseSha}:${file}`],
+			{ cwd },
+		);
+		if (probe.status === 0) {
 			problems.push(
-				`${file}: differs by more than removal of the LICENSE-MIT files entry`,
+				`${file}: platform npm packages were removed by the universal-package migration; this file must not exist at release`,
 			);
 		}
 	}
@@ -699,6 +778,7 @@ module.exports = {
 	NATIVE_INPUT_PATHS,
 	NATIVE_WORKFLOW,
 	PACKAGING_JSON_FILES,
+	PLATFORM_PACKAGE_FILES,
 	REUSE_ALLOWLIST,
 	extractNativeWorkflowBuildSegment,
 	hasNativeInputChanges,
