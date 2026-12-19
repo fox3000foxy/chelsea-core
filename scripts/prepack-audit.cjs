@@ -33,6 +33,9 @@ const pkg = JSON.parse(
 const REQUIRED = [
 	"lib/index.cjs",
 	"lib/worker.cjs",
+	"lib/errors.cjs",
+	"lib/stream.cjs",
+	"lib/wav.cjs",
 	"index.d.ts",
 	"package.json",
 	"LICENSE-MIT",

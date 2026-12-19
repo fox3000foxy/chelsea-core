@@ -8,6 +8,7 @@
 	},
 	"main": "lib/index.cjs",
 	"types": "index.d.ts",
+	"sideEffects": false,
 	"exports": {
 		".": {
 			"types": "./index.d.ts",
@@ -16,15 +17,16 @@
 	},
 	"scripts": {
 		"test": "node --test test/",
-		"test:modelfree": "node --test test/loading.test.cjs",
+		"test:modelfree": "node --test test/loading.test.cjs test/stream.test.cjs test/wav.test.cjs",
+		"benchmark:offline": "node scripts/benchmark-offline.cjs",
 		"prepack": "node scripts/prepack-audit.cjs",
 		"pack:check": "node scripts/prepack-audit.cjs --check-only",
 		"pack:smoke": "node scripts/pack-smoke.cjs",
 		"typecheck": "tsc --noEmit --project tsconfig.json",
-		"format": "bunx --bun @biomejs/biome format --write lib scripts test index.d.ts eslint.config.ts",
-		"check": "bunx --bun @biomejs/biome check lib scripts test index.d.ts eslint.config.ts",
-		"lint": "eslint lib scripts test index.d.ts eslint.config.ts",
-		"lint:write": "eslint --fix lib scripts test index.d.ts eslint.config.ts",
+		"format": "bunx --bun @biomejs/biome format --write lib scripts test examples index.d.ts eslint.config.ts",
+		"check": "bunx --bun @biomejs/biome check lib scripts test examples index.d.ts eslint.config.ts",
+		"lint": "eslint lib scripts test examples index.d.ts eslint.config.ts",
+		"lint:write": "eslint --fix lib scripts test examples index.d.ts eslint.config.ts",
 		"publish-package": "bash ./scripts/publish-package.sh"
 	},
 	"engines": {
@@ -41,6 +43,7 @@
 	],
 	"files": [
 		"lib/",
+		"examples/",
 		"index.d.ts",
 		"prebuilds/linux-x64-glibc/",
 		"LICENSE-MIT",
@@ -50,7 +53,9 @@
 		"voice-conversion",
 		"audio",
 		"onnx",
-		"n-api"
+		"n-api",
+		"web-streams",
+		"wav"
 	],
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.11",

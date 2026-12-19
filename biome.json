@@ -4,6 +4,7 @@
 			"lib/**/*.cjs",
 			"scripts/**/*.cjs",
 			"test/**/*.cjs",
+			"examples/**/*.cjs",
 			"index.d.ts",
 			"eslint.config.ts"
 		]

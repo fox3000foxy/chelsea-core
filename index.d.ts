@@ -514,3 +514,261 @@ export function getAbiVersion(addonOverride?: string | ChelseaOptions): number;
  * @returns Finite synthetic embedding of length `dim`.
  */
 export function syntheticEmbedding(dim?: number): Float32Array;
+
+// =========================================================================
+// Phase 5: Web Streams adapters + offline WAV conversion
+// =========================================================================
+
+/**
+ * Options shared by the Web Streams factories.
+ *
+ * The adapters sit on top of the asynchronous `Chelsea` worker (no
+ * duplicated inference). Input chunks may be any size; samples are
+ * reassembled into 960-sample frames. Both factories pass explicit
+ * queuing strategies (writable HWM 1, readable HWM 16) — with the
+ * WHATWG default readable HWM of 0, `transform()` would not run until
+ * a read is pending and write-first consumers would deadlock. Read
+ * concurrently with writing (pipeTo / for-await).
+ */
+export interface ChelseaTransformOptions {
+	/**
+	 * Observability/testing hook invoked (and awaited) immediately
+	 * before each frame is handed to the engine. The frame is a view
+	 * into the adapter's assembly buffer and is only valid during the
+	 * call. Throwing/rejecting errors the stream.
+	 */
+	onFrame?: (frame: Float32Array) => void | Promise<void>;
+	/**
+	 * End-of-stream handling of a final partial (<960-sample) frame:
+	 * `"pad"` zero-pads and processes it (default), `"truncate"`
+	 * drops it, `"error"` errors the stream with INVALID_ARGUMENT.
+	 * For the PCM adapter the same policy first resolves a trailing
+	 * partial f32le sample (1–3 bytes).
+	 */
+	finalFramePolicy?: "pad" | "truncate" | "error";
+	/**
+	 * When true (default), call `finish()` at flush and enqueue its
+	 * drain tail. When false, `finish()` is skipped entirely and the
+	 * ending is truncated by the tail's worth of audio. Output length
+	 * is engine-native either way (no length == input promise).
+	 */
+	allowFinishTail?: boolean;
+}
+
+/**
+ * Create a `TransformStream` over an async handle: `Float32Array`
+ * chunks in (any size), `Float32Array` chunks out (engine-native
+ * lengths, in order). A chunk's `write()` promise resolves after its
+ * complete frames were processed and outputs enqueued (subject to the
+ * readable HWM backpressure). Cancelling the readable side stops the
+ * pipeline (in-flight output dropped, queued writes reject
+ * INVALID_STATE) WITHOUT closing the handle — call `reset()` before
+ * reuse. Engine errors (including `close()` mid-stream) error the
+ * stream with that `ChelseaError`.
+ *
+ * @param handle Ready handle from `Chelsea.create()`.
+ * @param options See ChelseaTransformOptions.
+ * @returns Stream pair (readable/writable).
+ * @throws ChelseaError INVALID_ARGUMENT on a bad handle/options.
+ *
+ * @example
+ * ```ts
+ * const { readable, writable } = createChelseaTransformStream(v);
+ * const draining = readable.pipeTo(new WritableStream());
+ * await writable.getWriter().write(new Float32Array(480));
+ * ```
+ */
+export function createChelseaTransformStream(
+	handle: Chelsea,
+	options?: ChelseaTransformOptions,
+): TransformStream<Float32Array, Float32Array>;
+
+/**
+ * Byte adapter over an async handle with an explicit format:
+ * little-endian float32, mono, 48 kHz (`f32le`) in and out. Bytes may
+ * arrive in any split (including inside a 4-byte sample; partial
+ * samples carry across chunks). Non-finite decoded samples error the
+ * stream with INVALID_ARGUMENT. Output chunks correspond 1:1 to
+ * engine output chunks, encoded f32le.
+ *
+ * @param handle Ready handle from `Chelsea.create()`.
+ * @param options See ChelseaTransformOptions.
+ * @returns Stream pair (readable/writable, both byte chunks).
+ * @throws ChelseaError INVALID_ARGUMENT on a bad handle/options.
+ *
+ * @example
+ * ```ts
+ * const { readable, writable } = createChelseaPcmTransformStream(v);
+ * await writable.getWriter().write(new Uint8Array([0, 0, 0, 0])); // 0.0
+ * ```
+ */
+export function createChelseaPcmTransformStream(
+	handle: Chelsea,
+	options?: ChelseaTransformOptions,
+): TransformStream<Uint8Array, Uint8Array>;
+
+/**
+ * Summary of a decoded WAV file (see {@link decodeWav}).
+ */
+export interface DecodedWav {
+	/** Mono samples (downmixed, resampled to 48 kHz when needed), finite. */
+	samples: Float32Array;
+	/** Input channel count (1 or 2). */
+	channels: number;
+	/** Input sample rate (Hz), pre-resample. */
+	sampleRate: number;
+	/** Resolved audio format kind. */
+	format: "pcm" | "float";
+	/** Input bits per sample. */
+	bitsPerSample: number;
+	/** Sample frames in the file (per channel, pre-resample). */
+	inputFrames: number;
+}
+
+/**
+ * Options for {@link encodeWav}.
+ */
+export interface EncodeWavOptions {
+	/** `"pcm16"` (default; clamped/rounded) or `"float32"` (raw). */
+	format?: "pcm16" | "float32";
+}
+
+/**
+ * Decode WAV bytes to mono 48 kHz float samples. Supported input:
+ * integer PCM 8/16/24/32-bit and IEEE float 32/64-bit (optionally
+ * WAVE_FORMAT_EXTENSIBLE wrapping them); 1 channel (as-is) or
+ * 2 channels (averaged); any rate 8000…192000 Hz (48000 passes
+ * through, others linear-resampled — documented convenience
+ * resampler, not high-quality SRC).
+ *
+ * @param input Complete WAV file bytes (Buffer/Uint8Array).
+ * @returns Decoded mono samples plus input metadata.
+ * @throws ChelseaError INVALID_ARGUMENT on unsupported/malformed input.
+ */
+export function decodeWav(input: Buffer | Uint8Array): DecodedWav;
+
+/**
+ * Encode mono samples as a canonical 48 kHz WAV file.
+ *
+ * @param samples Finite mono samples (any length, incl. 0).
+ * @param options Output format (`"pcm16"` default or `"float32"`).
+ * @returns Complete WAV file bytes.
+ * @throws ChelseaError INVALID_ARGUMENT on bad samples/format.
+ */
+export function encodeWav(
+	samples: Float32Array,
+	options?: EncodeWavOptions,
+): Buffer;
+
+/**
+ * Options for {@link convertWav}.
+ */
+export interface ConvertWavOptions {
+	/** Output WAV format (default `"pcm16"`, 48 kHz mono). */
+	outputFormat?: "pcm16" | "float32";
+	/**
+	 * When true, skip the engine `finish()` tail (truncated ending).
+	 * Default false (tail kept; identical to the frame API).
+	 */
+	dropFinishTail?: boolean;
+	/**
+	 * In-flight `process()` calls, integer 1…64 (default 16). Results
+	 * are identical for every depth (per-handle FIFO on the worker);
+	 * issue-ahead only overlaps message-passing overhead.
+	 */
+	pipelineDepth?: number;
+}
+
+/**
+ * Wall-clock phase timings (ms) from {@link convertWav}. `ioMs` covers
+ * only materializing the caller's byte view (the caller's own
+ * `node:fs/promises` read is outside the API and not timed here);
+ * `convertMs` is the inference loop behind RTF.
+ */
+export interface ConvertWavTimings {
+	/** Input byte materialization (excludes caller file IO). */
+	ioMs: number;
+	/** WAV decode + downmix + resample. */
+	decodeMs: number;
+	/** Option validation + engine `reset()`. */
+	initMs: number;
+	/** Inference loop (`process()` frames + `finish()` when kept). */
+	convertMs: number;
+	/** Output concatenation + WAV encode. */
+	encodeMs: number;
+	/** End-to-end inside `convertWav`. */
+	totalMs: number;
+}
+
+/**
+ * Statistics from {@link convertWav}.
+ */
+export interface ConvertWavStats {
+	/** Input rate (Hz), pre-resample. */
+	inputSampleRate: number;
+	/** Input channels (1 or 2). */
+	inputChannels: number;
+	/** Input bits per sample. */
+	inputFormatBits: number;
+	/** Input sample frames (per channel, pre-resample). */
+	inputFrames: number;
+	/** Mono samples fed to the engine (post-resample, pre-pad). */
+	inputSamples: number;
+	/** Engine `process()` calls (incl. zero-padded final frame). */
+	frames: number;
+	/** Output samples encoded (process outputs + finish tail unless dropped). */
+	outputSamples: number;
+	/** `outputSamples / 48000`. */
+	outputSeconds: number;
+	/**
+	 * `convertMs / (outputSeconds × 1000)`; < 1 is faster than real
+	 * time. Makes no comparison or promise relative to any other
+	 * engine.
+	 */
+	rtf: number;
+	/** Whether the `finish()` tail was included in the output. */
+	finishTailKept: boolean;
+}
+
+/**
+ * Result of {@link convertWav}.
+ */
+export interface ConvertWavResult {
+	/** Encoded 48 kHz mono WAV bytes. */
+	wav: Buffer;
+	/** Phase wall-clock timings (ms). */
+	timings: ConvertWavTimings;
+	/** Frame/sample counts and RTF. */
+	stats: ConvertWavStats;
+}
+
+/**
+ * Convert a complete WAV file offline on an async handle: decode →
+ * (downmix/resample to 48 kHz mono) → frame pipeline → encode.
+ * Accepts `Buffer`/`Uint8Array` bytes (e.g. from
+ * `node:fs/promises.readFile`); caller file IO is outside this API.
+ * No real-time pacing is applied. Output length is engine-native
+ * (lookahead + drain tail), never promised equal to input length.
+ * The handle is `reset()` first and left in the finished state;
+ * call `convertWav` again (it resets itself) or `reset()` before
+ * direct reuse.
+ *
+ * @param handle Ready handle from `Chelsea.create()`.
+ * @param inputBytes Complete WAV file bytes.
+ * @param options See ConvertWavOptions.
+ * @returns WAV bytes, phase timings, stats.
+ * @throws ChelseaError INVALID_ARGUMENT on unsupported input/options;
+ *   INVALID_STATE/INTERNAL from the engine. Rejects (never throws sync).
+ *
+ * @example
+ * ```ts
+ * import { readFile, writeFile } from 'node:fs/promises';
+ * const { wav, timings, stats } = await convertWav(v, await readFile('in.wav'));
+ * await writeFile('out.wav', wav);
+ * ```
+ */
+export function convertWav(
+	handle: Chelsea,
+	inputBytes: Buffer | Uint8Array,
+	options?: ConvertWavOptions,
+): Promise<ConvertWavResult>;
