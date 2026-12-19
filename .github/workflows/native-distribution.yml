@@ -140,22 +140,46 @@ jobs:
       - name: Configure (Release, Node + JNI, RNNoise from source)
         shell: bash
         run: |
-          # Locate the Node prefix by walking up from the node binary
-          # to the directory containing include/node/node_api.h. The
-          # naive dirname-twice assumes <prefix>/bin/node, but the
-          # Windows toolcache layout is <root>/<arch>/node.exe (root
-          # is one level up, not two — run 50508079359 gave
-          # .../node/22.24.0 instead of .../node/22.24.0/x64).
-          NODE_ROOT="$(dirname "$(command -v node)")"
-          for _ in 1 2 3; do
-            if [ -f "$NODE_ROOT/include/node/node_api.h" ]; then break; fi
-            NODE_ROOT="$(dirname "$NODE_ROOT")"
-          done
-          # Git Bash reports MSYS paths (/c/...); the native Windows
-          # cmake.exe cannot resolve those to node_api.h (run
-          # 50507641526 win32 Configure failure). Convert when cygpath
-          # is available (Windows Git Bash); no-op elsewhere.
-          if command -v cygpath >/dev/null 2>&1; then NODE_ROOT="$(cygpath -m "$NODE_ROOT")"; fi
+          # Locate the Node prefix containing include/node/node_api.h.
+          # Unix/macOS: walk up from the node binary (<prefix>/bin/node
+          # or toolcache <root>/bin/node). Windows: the official
+          # win-x64/win-arm64 Node zip ships NEITHER headers NOR
+          # node.lib (verified by listing node-v22.24.0-win-x64.zip;
+          # runs 50507641526/50508079359/50508536919 all failed at
+          # find_path NODE_INCLUDE), so fetch the version-pinned
+          # official headers tarball (SHA-256 verified against the
+          # published SHASUMS256.txt) and the per-arch node.lib from
+          # nodejs.org — the same inputs node-gyp uses on Windows.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            NODE_VER="$(node --version)"
+            case "$RUNNER_ARCH" in
+              X64) NODE_ARCH=x64 ;;
+              ARM64) NODE_ARCH=arm64 ;;
+              *) echo "::error::unsupported RUNNER_ARCH=$RUNNER_ARCH for Node headers" >&2; exit 1 ;;
+            esac
+            NODE_ROOT="$RUNNER_TEMP/node-headers"
+            rm -rf "$NODE_ROOT"; mkdir -p "$NODE_ROOT"
+            curl -fsSL -o "$RUNNER_TEMP/node-headers.tar.gz" "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-headers.tar.gz"
+            curl -fsSL -o "$RUNNER_TEMP/SHASUMS256.txt" "https://nodejs.org/dist/${NODE_VER}/SHASUMS256.txt"
+            WANT="$(awk -v f="node-${NODE_VER}-headers.tar.gz" '$2==f{print $1}' "$RUNNER_TEMP/SHASUMS256.txt")"
+            GOT="$(sha256sum "$RUNNER_TEMP/node-headers.tar.gz" | awk '{sub(/^\\/,"",$1); sub(/\r$/,"",$1); print $1}')"
+            if [ -z "$WANT" ] || [ "$GOT" != "$WANT" ]; then
+              echo "::error::Node headers sha256 mismatch (got $GOT, want ${WANT:-<none>})" >&2; exit 1
+            fi
+            tar xzf "$RUNNER_TEMP/node-headers.tar.gz" -C "$NODE_ROOT" --strip-components=1
+            mkdir -p "$NODE_ROOT/lib"
+            curl -fsSL -o "$NODE_ROOT/lib/node.lib" "https://nodejs.org/dist/${NODE_VER}/win-${NODE_ARCH}/node.lib"
+            [ -f "$NODE_ROOT/include/node/node_api.h" ] || { echo "::error::node_api.h missing after headers extraction" >&2; exit 1; }
+            # Git Bash reports MSYS paths (/c/...); native cmake.exe
+            # needs a Windows path. Convert when cygpath exists.
+            if command -v cygpath >/dev/null 2>&1; then NODE_ROOT="$(cygpath -m "$NODE_ROOT")"; fi
+          else
+            NODE_ROOT="$(dirname "$(command -v node)")"
+            for _ in 1 2 3; do
+              if [ -f "$NODE_ROOT/include/node/node_api.h" ]; then break; fi
+              NODE_ROOT="$(dirname "$NODE_ROOT")"
+            done
+          fi
           echo "NODE_ROOT=$NODE_ROOT"
           cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
