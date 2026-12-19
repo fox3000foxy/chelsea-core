@@ -23,6 +23,19 @@ public:
         opts.SetExecutionMode(ORT_SEQUENTIAL);
         opts.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
 
+        // Phase 11: with more than one intra-op thread, idle spinning in
+        // the per-session thread pools was measured to be catastrophic
+        // (4-5x slower end-to-end, multiple pools spinning while another
+        // session computes). Disable spinning unless threads == 1, where
+        // the defaults are kept exactly. Threading itself is opt-in via
+        // the Engine/AudioPipeline constructors (default remains 1) and
+        // was measured bit-identical but not reliably faster on a loaded
+        // 4-core host; see phase11 research notes.
+        if (threads > 1) {
+            opts.AddConfigEntry("session.intra_op.allow_spinning", "0");
+            opts.AddConfigEntry("session.inter_op.allow_spinning", "0");
+        }
+
         return opts;
     }
 

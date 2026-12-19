@@ -2,6 +2,8 @@
 # The wheel itself contains only the chelsea_core package (see pyproject.toml).
 include README.md
 include pyproject.toml
+recursive-include chelsea_core/builtins *.f32
+include chelsea_core/builtins/catalog.json
 recursive-include examples *.py
 recursive-include scripts *.py
 recursive-include tests *.py

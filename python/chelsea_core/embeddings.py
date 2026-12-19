@@ -1,8 +1,11 @@
 """Optional embedding catalog/loader (phase 7) — pure-Python layer.
 
 Mirrors ``lib/embeddings.cjs`` in the Node package and the shared
-C++ core loader: Chelsea bundles NO voice embeddings. A catalog is a
-small JSON manifest referencing user-supplied embedding files:
+C++ core loader. Phase 9 adds the seven allowlisted built-in
+embeddings (see the "Built-in catalog" section at the end of this
+module; the private Fortune embedding and Beatrice/Flamingo-pack
+weights remain excluded). Custom catalogs reference user-supplied
+embedding files:
 
 .. code-block:: json
 
@@ -66,7 +69,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from ._core import ChelseaError, CHELSEA_ERR_INVALID_ARGUMENT
+from ._core import ChelseaError, CHELSEA_ERR_INVALID_ARGUMENT, CHELSEA_ERR_NOT_FOUND
 
 #: Default expected speaker-embedding dimension (current model pack).
 DEFAULT_EMBEDDING_DIM = 256
@@ -86,16 +89,24 @@ __all__ = [
     "MAX_EMBEDDING_FILE_BYTES",
     "MAX_CATALOG_BYTES",
     "MAX_CATALOG_ENTRIES",
+    "BUILTIN_EMBEDDING_IDS",
     "EmbeddingCatalogEntry",
     "EmbeddingCatalog",
     "LoadedEmbedding",
     "EmbeddingFileInfo",
     "RegisteredEmbeddingSummary",
+    "BuiltinEmbeddingInfo",
+    "LoadedBuiltinEmbedding",
     "parse_embedding_catalog",
     "load_embedding_file",
     "inspect_embedding_file",
     "load_embedding_catalog",
     "load_embedding_catalog_async",
+    "list_builtin_embeddings",
+    "inspect_builtin_embedding",
+    "load_builtin_embedding",
+    "load_builtin_catalog",
+    "load_builtin_catalog_async",
 ]
 
 
@@ -480,3 +491,193 @@ async def load_embedding_catalog_async(
         if inspect.isawaitable(result):
             await result
     return _summary(catalog, loaded_by_id)
+
+
+# --- Built-in catalog (phase 9) -------------------------------------------
+#
+# Exactly seven allowlisted MeanVC2 embeddings ship with the package
+# (``builtins/`` next to this module; canonical copy in
+# ``embeddings/builtins/`` at the repo root, also embedded in
+# libchelsea): skye, sebastien, axel, harper, quinn, justus, solara —
+# the voices pinned by the original public Voracle catalog
+# (fox3000foxy/Voracle voices.json), each 1024 raw bytes / 256 finite
+# float32 values. The private Fortune embedding and all
+# Beatrice/Flamingo-pack weights are excluded. Redistribution in
+# Chelsea Core was confirmed by the project owner (phase 9); no
+# license name is asserted here — see docs/embeddings.md.
+
+#: Built-in embedding ids in catalog order.
+BUILTIN_EMBEDDING_IDS: tuple[str, ...] = (
+    "skye",
+    "sebastien",
+    "axel",
+    "harper",
+    "quinn",
+    "justus",
+    "solara",
+)
+
+_BUILTINS_DIR = Path(__file__).resolve().parent / "builtins"
+
+
+@dataclass(frozen=True)
+class BuiltinEmbeddingInfo:
+    """One built-in embedding entry (manifest facts, no values)."""
+
+    id: str
+    file: str
+    engine: str = "meanvc2"
+    dim: int = DEFAULT_EMBEDDING_DIM
+    bytes: int = 0
+    sha256: str = ""
+    license: str | None = None
+    source: str | None = None
+
+
+@dataclass(frozen=True)
+class LoadedBuiltinEmbedding:
+    """A loaded built-in embedding: values plus entry facts."""
+
+    id: str
+    values: array
+    dim: int
+    bytes: int
+    sha256: str
+    license: str | None
+    source: str | None
+
+
+_builtin_cache: list[tuple[BuiltinEmbeddingInfo, Path, LoadedEmbedding]] | None = None
+
+
+def _verified_builtins() -> list[tuple[BuiltinEmbeddingInfo, Path, LoadedEmbedding]]:
+    """Parse + fully verify the bundled built-in catalog (cached)."""
+    global _builtin_cache
+    if _builtin_cache is not None:
+        return _builtin_cache
+    catalog_path = _BUILTINS_DIR / "catalog.json"
+    try:
+        text = catalog_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise _invalid(f"Cannot open built-in embedding catalog: {catalog_path} ({exc})") from exc
+    catalog = parse_embedding_catalog(text, _BUILTINS_DIR)
+    ids = [e.id for e in catalog.entries]
+    if ids != list(BUILTIN_EMBEDDING_IDS):
+        raise _invalid(
+            f"Built-in catalog ids mismatch (got {ids}, expected {list(BUILTIN_EMBEDDING_IDS)})"
+        )
+    verified: list[tuple[BuiltinEmbeddingInfo, Path, LoadedEmbedding]] = []
+    for entry in catalog.entries:
+        loaded = load_embedding_file(entry.resolved_path)
+        if entry.sha256 and entry.sha256 != loaded.sha256:
+            raise _invalid(
+                f"Built-in embedding sha256 mismatch for '{entry.id}': got {loaded.sha256}, "
+                f"expected {entry.sha256} ({entry.resolved_path})"
+            )
+        info = BuiltinEmbeddingInfo(
+            id=entry.id, file=entry.file, engine=entry.engine, dim=loaded.dim,
+            bytes=loaded.bytes, sha256=loaded.sha256,
+            license=entry.license, source=entry.source,
+        )
+        verified.append((info, entry.resolved_path, loaded))
+    _builtin_cache = verified
+    return verified
+
+
+def _find_builtin(emb_id: str) -> tuple[BuiltinEmbeddingInfo, Path, LoadedEmbedding]:
+    if not isinstance(emb_id, str) or not emb_id:
+        raise _invalid("Built-in embedding id must be a non-empty string")
+    for info, resolved, loaded in _verified_builtins():
+        if info.id == emb_id:
+            return info, resolved, loaded
+    raise ChelseaError(
+        CHELSEA_ERR_NOT_FOUND,
+        f"Unknown built-in embedding: {emb_id} (valid ids: {', '.join(BUILTIN_EMBEDDING_IDS)})",
+    )
+
+
+def list_builtin_embeddings() -> list[BuiltinEmbeddingInfo]:
+    """List the seven built-in embeddings in catalog order.
+
+    Pure Python over the bundled files (no native library needed);
+    bundled data is fully verified (hashes included) on first use.
+    """
+    return [info for info, _, _ in _verified_builtins()]
+
+
+def inspect_builtin_embedding(emb_id: str) -> BuiltinEmbeddingInfo:
+    """Facts for one built-in embedding (values not returned)."""
+    info, _, _ = _find_builtin(emb_id)
+    return info
+
+
+def load_builtin_embedding(emb_id: str) -> LoadedBuiltinEmbedding:
+    """Load one built-in embedding's values (verified SHA-256 pin)."""
+    info, _, loaded = _find_builtin(emb_id)
+    return LoadedBuiltinEmbedding(
+        id=info.id, values=loaded.values, dim=loaded.dim, bytes=loaded.bytes,
+        sha256=loaded.sha256, license=info.license, source=info.source,
+    )
+
+
+def _builtin_registration_plan(handle: Any) -> str:
+    if handle is None:
+        raise _invalid("load_builtin_catalog requires a Chelsea handle")
+    if callable(getattr(handle, "register_builtin_embedding", None)):
+        return "builtin"
+    if callable(getattr(handle, "register_embedding_file", None)):
+        return "file"
+    if callable(getattr(handle, "register_embedding", None)):
+        return "values"
+    raise _invalid(
+        "load_builtin_catalog handle must expose register_builtin_embedding(), "
+        "register_embedding_file() or register_embedding()"
+    )
+
+
+def load_builtin_catalog(
+    handle: Any,
+    *,
+    overwrite: bool = False,
+) -> list[BuiltinEmbeddingInfo]:
+    """Register every built-in embedding on a sync ``handle``.
+
+    Delegates per entry to ``handle.register_builtin_embedding``
+    when present (native handles re-validate the embedded C++
+    copy), else ``register_embedding_file``, else
+    ``register_embedding(name, values, overwrite)``. All bundled
+    files and hashes are verified before the first registration.
+    Returns the per-entry facts (no values).
+    """
+    plan = _builtin_registration_plan(handle)
+    verified = _verified_builtins()
+    for info, resolved, loaded in verified:
+        if plan == "builtin":
+            handle.register_builtin_embedding(info.id, overwrite=overwrite)
+        elif plan == "file":
+            handle.register_embedding_file(
+                info.id, str(resolved), sha256=info.sha256, overwrite=overwrite)
+        else:
+            handle.register_embedding(info.id, loaded.values, overwrite)
+    return [info for info, _, _ in verified]
+
+
+async def load_builtin_catalog_async(
+    handle: Any,
+    *,
+    overwrite: bool = False,
+) -> list[BuiltinEmbeddingInfo]:
+    """Async variant of :func:`load_builtin_catalog` (awaitable registrations OK)."""
+    plan = _builtin_registration_plan(handle)
+    verified = _verified_builtins()
+    for info, resolved, loaded in verified:
+        if plan == "builtin":
+            result = handle.register_builtin_embedding(info.id, overwrite=overwrite)
+        elif plan == "file":
+            result = handle.register_embedding_file(
+                info.id, str(resolved), sha256=info.sha256, overwrite=overwrite)
+        else:
+            result = handle.register_embedding(info.id, loaded.values, overwrite)
+        if inspect.isawaitable(result):
+            await result
+    return [info for info, _, _ in verified]

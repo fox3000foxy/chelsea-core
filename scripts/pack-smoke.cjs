@@ -1,25 +1,37 @@
 "use strict";
 
 /**
- * npm pack / install smoke test for chelsea-core.
+ * npm pack / install smoke test for chelsea-core (models-v1 split).
  *
  * Packs the package into $TMPDIR, installs the tarball into a scratch
- * directory under $TMPDIR (no network, no registry), then loads the
- * installed copy and — when CHELSEA_TEST_MODELS points at a models
- * directory — processes a frame through both the async and sync APIs.
- * Also audits the tarball listing for private files the prepack check
- * might have missed.
+ * directory under $TMPDIR (no registry), then loads the installed
+ * copy and verifies the model-distribution contract end to end:
+ *
+ *   1. the tarball contains ZERO `.onnx` weights (catalog + license
+ *      texts only) — this is what keeps `npm publish` under its size
+ *      limit after the 220 MB / HTTP 413 failure;
+ *   2. cold-cache first use: the installed package downloads the five
+ *      pinned models from a loopback fixture server (the staged
+ *      `models/*.onnx` in this repo, standing in for the GitHub
+ *      release `models-v1`) into a fresh `$XDG_CACHE_HOME`, verifies
+ *      them, and runs inference through BOTH the sync (child
+ *      downloader) and async APIs;
+ *   3. offline reuse: with the base URL pointed at a dead port, a
+ *      second handle resolves from the verified cache, no network;
+ *   4. explicit override: `$CHELSEA_TEST_MODELS`, when set, is used
+ *      exactly as given.
  *
  * Usage:
  *   CHELSEA_TEST_MODELS=/path/to/models node scripts/pack-smoke.cjs
  *
- * Without CHELSEA_TEST_MODELS this is a load-only smoke (exports, addon
- * dimension/ABI) — inference is NOT claimed. The tarball audit also
- * requires the template MIT notice (LICENSE-MIT) to be packed.
+ * The fixture server runs in THIS process; the probe is a child
+ * process, so ChelseaSync's blocking child downloader cannot starve
+ * it (unlike a same-process server — see test/model-download.test.cjs).
  */
 
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
+const http = require("node:http");
 const path = require("node:path");
 
 const root = path.join(__dirname, "..");
@@ -44,119 +56,275 @@ function run(cmd, args, opts = {}) {
 	});
 }
 
+/**
+ * Async run variant (probe step): the parent hosts the fixture
+ * server, so its event loop must stay free while the probe's sync
+ * downloader child fetches models — `execFileSync` here would
+ * deadlock exactly like a same-process server.
+ *
+ * @param {string} cmd Executable name/path.
+ * @param {string[]} args Arguments.
+ * @param {{ cwd?: string, env?: object }} [opts] Working directory/env.
+ * @returns {Promise<string>} Captured stdout (utf8); rejects on non-zero exit.
+ */
+function runAsync(cmd, args, opts = {}) {
+	return new Promise((resolve, reject) => {
+		const child = spawn(cmd, args, {
+			cwd: opts.cwd || root,
+			env: { ...process.env, ...(opts.env || {}) },
+			stdio: ["ignore", "pipe", "inherit"],
+		});
+		/** @type {Buffer[]} */
+		const out = [];
+		child.stdout.on("data", (chunk) => {
+			out.push(chunk);
+		});
+		child.on("error", reject);
+		child.on("close", (code) => {
+			if (code === 0) resolve(Buffer.concat(out).toString("utf8"));
+			else
+				reject(
+					new Error(
+						`${cmd} exited with code ${code}:\n${Buffer.concat(out).toString("utf8")}`,
+					),
+				);
+		});
+	});
+}
+
+/**
+ * Start the loopback models-v1 fixture server over the staged
+ * `models/*.onnx` files in this repo (stand-in for the GitHub
+ * release assets; pins are verified by the client).
+ *
+ * @returns {Promise<{ baseUrl: string, close: () => Promise<void> }>} Server handle.
+ */
+function startFixtureServer() {
+	const modelsDir = path.join(root, "models");
+	const server = http.createServer((req, res) => {
+		const parts = new URL(req.url || "/", "http://127.0.0.1").pathname
+			.split("/")
+			.filter(Boolean);
+		if (parts.length !== 2 || parts[0] !== "models-v1") {
+			res.writeHead(404);
+			res.end("not found");
+			return;
+		}
+		const file = parts[1];
+		if (file !== path.basename(file) || !file.endsWith(".onnx")) {
+			res.writeHead(404);
+			res.end("not found");
+			return;
+		}
+		const full = path.join(modelsDir, file);
+		if (!fs.existsSync(full)) {
+			res.writeHead(404);
+			res.end("not found");
+			return;
+		}
+		res.writeHead(200, {
+			"content-type": "application/octet-stream",
+			"content-length": String(fs.statSync(full).size),
+		});
+		fs.createReadStream(full).pipe(res);
+	});
+	return new Promise((resolve) => {
+		server.listen(0, "127.0.0.1", () => {
+			const { port } = /** @type {{ port: number }} */ (server.address());
+			resolve({
+				baseUrl: `http://127.0.0.1:${port}/models-v1`,
+				close: () =>
+					new Promise((done) => {
+						server.close(() => done());
+						if (typeof server.closeAllConnections === "function") {
+							server.closeAllConnections();
+						}
+					}),
+			});
+		});
+	});
+}
+
 (async () => {
 	console.log(`scratch: ${scratch}`);
+	const fixture = await startFixtureServer();
+	try {
+		// 1. Pack (runs the prepack audit first). npm prints the prepack
+		// script's stdout before the JSON array, so parse from the first '['.
+		const packOut = run("npm", [
+			"pack",
+			"--pack-destination",
+			scratch,
+			"--json",
+		]);
+		const packed = JSON.parse(packOut.slice(packOut.indexOf("[")));
+		const tarball = path.join(scratch, packed[0].filename);
+		console.log(
+			`packed: ${packed[0].filename} (${packed[0].size} bytes, ${packed[0].files.length} files)`,
+		);
 
-	// 1. Pack (runs the prepack audit first). npm prints the prepack
-	// script's stdout before the JSON array, so parse from the first '['.
-	const packOut = run("npm", ["pack", "--pack-destination", scratch, "--json"]);
-	const packed = JSON.parse(packOut.slice(packOut.indexOf("[")));
-	const tarball = path.join(scratch, packed[0].filename);
-	console.log(
-		`packed: ${packed[0].filename} (${packed[0].size} bytes, ${packed[0].files.length} files)`,
-	);
-
-	// 2. Audit the actual tarball listing.
-	const listing = run("tar", ["-tzf", tarball]).split("\n").filter(Boolean);
-	const forbidden = [];
-	for (const entry of listing) {
-		const base = path.basename(entry).toLowerCase();
-		if (/\.(onnx|npy|npz|bin|pt|pth|safetensors|weights)$/.test(base))
-			forbidden.push(entry);
-		if (base.includes("fortune") || base.includes("flamingo"))
-			forbidden.push(entry);
-		if (entry.includes("node_modules/") || entry.includes("__pycache__/"))
-			forbidden.push(entry);
-		if (entry.includes("deps/") || entry.includes("build/")) {
-			// build/Release staging is not packed; the prebuild convention lives
-			// under prebuilds/ and is the only native payload allowed.
-			if (!entry.startsWith("package/prebuilds/")) forbidden.push(entry);
+		// 2. Audit the actual tarball listing: ZERO weights, catalog and
+		// license texts present, no private/cache payload.
+		const listing = run("tar", ["-tzf", tarball]).split("\n").filter(Boolean);
+		const forbidden = [];
+		const BUILTIN_IDS = [
+			"skye",
+			"sebastien",
+			"axel",
+			"harper",
+			"quinn",
+			"justus",
+			"solara",
+		];
+		for (const entry of listing) {
+			const base = path.basename(entry).toLowerCase();
+			if (base.endsWith(".onnx"))
+				forbidden.push(`weight in tarball (models-v1 split): ${entry}`);
+			if (/\.(npy|npz|pt|pth|safetensors|weights)$/.test(base))
+				forbidden.push(entry);
+			if (base.endsWith(".f32")) {
+				const id = base.slice(0, -4);
+				if (
+					!BUILTIN_IDS.includes(id) ||
+					entry !== `package/embeddings/builtins/${id}.f32`
+				)
+					forbidden.push(entry);
+			}
+			if (base.includes("fortune") || base.includes("flamingo"))
+				forbidden.push(entry);
+			if (entry.includes("node_modules/") || entry.includes("__pycache__/"))
+				forbidden.push(entry);
+			if (entry.includes("deps/") || entry.includes("build/")) {
+				if (!entry.startsWith("package/prebuilds/")) forbidden.push(entry);
+			}
+			if (entry.includes(".part-")) forbidden.push(entry);
 		}
-	}
-	if (forbidden.length) {
-		throw new Error(
-			`tarball contains forbidden entries:\n  ${forbidden.join("\n  ")}`,
+		for (const id of BUILTIN_IDS) {
+			const entry = `package/embeddings/builtins/${id}.f32`;
+			if (!listing.includes(entry)) forbidden.push(`missing built-in ${entry}`);
+		}
+		for (const entry of [
+			"package/models/catalog.json",
+			"package/models/LICENSES.md",
+			"package/models/SHA256SUMS",
+			"package/models/licenses/Apache-2.0.txt",
+			"package/models/licenses/BSD-2-Clause-torchaudio.txt",
+			"package/LICENSE",
+			"package/LICENSE-MIT",
+			"package/CREDITS.md",
+			"package/THIRD_PARTY_NOTICES.md",
+			"package/ORT-THIRD-PARTY-NOTICES.txt",
+		]) {
+			if (!listing.includes(entry)) forbidden.push(`missing ${entry}`);
+		}
+		if (forbidden.length) {
+			throw new Error(`tarball audit FAILED:\n  ${forbidden.join("\n  ")}`);
+		}
+		console.log(
+			`tarball audit OK (${listing.length} entries, zero .onnx, LICENSE + ORT notices present)`,
 		);
-	}
-	if (!listing.includes("package/LICENSE-MIT")) {
-		throw new Error(
-			"tarball is missing package/LICENSE-MIT (template MIT notice must ship)",
-		);
-	}
-	if (!listing.includes("package/CREDITS.md")) {
-		throw new Error(
-			"tarball is missing package/CREDITS.md (Chelsea provenance must ship)",
-		);
-	}
-	console.log(
-		`tarball audit OK (${listing.length} entries, LICENSE-MIT + CREDITS.md present)`,
-	);
 
-	// 3. Install the tarball into a scratch project (offline).
-	const project = path.join(scratch, "project");
-	fs.mkdirSync(project, { recursive: true });
-	fs.writeFileSync(
-		path.join(project, "package.json"),
-		JSON.stringify({ name: "smoke", version: "0.0.0", private: true }),
-	);
-	run(
-		"npm",
-		[
-			"install",
-			tarball,
-			"--ignore-scripts",
-			"--no-audit",
-			"--no-fund",
-			"--no-progress",
-		],
-		{ cwd: project },
-	);
-	console.log("install OK");
+		// 3. Install the tarball into a scratch project (offline).
+		const project = path.join(scratch, "project");
+		fs.mkdirSync(project, { recursive: true });
+		fs.writeFileSync(
+			path.join(project, "package.json"),
+			JSON.stringify({ name: "smoke", version: "0.0.0", private: true }),
+		);
+		run(
+			"npm",
+			[
+				"install",
+				tarball,
+				"--ignore-scripts",
+				"--no-audit",
+				"--no-fund",
+				"--no-progress",
+			],
+			{ cwd: project },
+		);
+		console.log("install OK");
 
-	// 4. Load the installed copy and exercise it.
-	const models = process.env.CHELSEA_TEST_MODELS;
-	const probe = `
+		// 4. Cold-cache probe against the installed copy. A fresh
+		// XDG_CACHE_HOME inside scratch proves first-use download into
+		// ~/.cache/chelsea-core shape; the fixture base URL stands in
+		// for the GitHub release.
+		const models = process.env.CHELSEA_TEST_MODELS;
+		const cacheHome = path.join(scratch, "xdg-cache");
+		const probe = `
     const pkg = require('chelsea-core');
     const assert = require('node:assert/strict');
+    const path = require('node:path');
     assert.equal(typeof pkg.Chelsea, 'function');
     assert.equal(typeof pkg.ChelseaSync, 'function');
     assert.equal(typeof pkg.ChelseaError, 'function');
+    assert.equal(typeof pkg.ensureModelsDownloaded, 'function');
+    assert.equal(typeof pkg.ensureModelsDownloadedSync, 'function');
     const dim = pkg.getEmbeddingDim();
     assert.equal(dim, 256);
+    const builtins = pkg.listBuiltinEmbeddings();
+    assert.deepEqual(builtins.map((b) => b.id), ['skye', 'sebastien', 'axel', 'harper', 'quinn', 'justus', 'solara']);
+    for (const b of builtins) {
+      const loaded = pkg.loadBuiltinEmbedding(b.id);
+      assert.equal(loaded.sha256, b.sha256);
+      assert.equal(loaded.values.length, 256);
+    }
     const abi = pkg.getAbiVersion();
     assert.equal((abi >> 16) & 0xff, 1);
-    const models = process.env.CHELSEA_TEST_MODELS;
-    if (!models) { console.log('load-only OK (no CHELSEA_TEST_MODELS)'); process.exit(0); }
+    const cacheHome = process.env.XDG_CACHE_HOME;
+    assert.ok(cacheHome, 'XDG_CACHE_HOME set by pack-smoke');
+    const expectedCache = path.join(cacheHome, 'chelsea-core', 'models-v1');
     (async () => {
-      const target = pkg.syntheticEmbedding();
-      // Synchronous API.
-      const s = new pkg.ChelseaSync(models, target);
+      const skye = pkg.loadBuiltinEmbedding('skye').values;
+      // Phase 1 (cold cache): ChelseaSync default resolution downloads
+      // via the bounded child downloader from the fixture server.
+      const s = new pkg.ChelseaSync(skye);
       try {
+        assert.equal(s.modelsPath, expectedCache, 'sync cold path: ' + s.modelsPath);
         const y = s.process(new Float32Array(960));
         assert.equal(y.every(Number.isFinite), true);
-        s.registerEmbedding('alt', target);
-        assert.equal(s.embeddingExists('alt'), true);
-        assert.equal(s.selectedEmbedding(), '');
       } finally { s.close(); }
-      // Asynchronous API.
-      const v = await pkg.Chelsea.create(models, target);
+      console.log('cold-cache sync download + inference OK');
+      // Phase 2 (offline reuse): dead base URL, verified cache wins.
+      process.env.CHELSEA_MODELS_BASE_URL = 'http://127.0.0.1:1/models-v1';
+      const v = await pkg.Chelsea.create(skye);
       try {
+        assert.equal(v.modelsPath, expectedCache, 'async offline path: ' + v.modelsPath);
         const y = await v.process(new Float32Array(960));
         assert.equal(y.every(Number.isFinite), true);
         assert.deepEqual(await v.embeddingList(), []);
       } finally { await v.close(); }
-      console.log('installed-package inference OK');
+      console.log('offline-reuse async inference OK');
+      // Phase 3: explicit override directory wins when provided.
+      if (process.env.CHELSEA_TEST_MODELS) {
+        const explicit = process.env.CHELSEA_TEST_MODELS;
+        const s2 = new pkg.ChelseaSync(explicit, pkg.syntheticEmbedding());
+        try {
+          assert.equal(s2.modelsPath, path.resolve(explicit));
+          assert.equal(s2.process(new Float32Array(960)).every(Number.isFinite), true);
+        } finally { s2.close(); }
+        console.log('explicit-override inference OK');
+      }
+      console.log('installed-package smoke OK');
     })().catch((e) => { console.error(e); process.exit(1); });
   `;
-	const probeFile = path.join(project, "probe.cjs");
-	fs.writeFileSync(probeFile, probe);
-	const out = run(process.execPath, [probeFile], {
-		cwd: project,
-		env: models ? { CHELSEA_TEST_MODELS: models } : {},
-	});
-	console.log(out.trim());
+		const probeFile = path.join(project, "probe.cjs");
+		fs.writeFileSync(probeFile, probe);
+		const out = await runAsync(process.execPath, [probeFile], {
+			cwd: project,
+			env: {
+				XDG_CACHE_HOME: cacheHome,
+				CHELSEA_MODELS_BASE_URL: fixture.baseUrl,
+				CHELSEA_MODELS_SILENT: "1",
+				...(models ? { CHELSEA_TEST_MODELS: models } : {}),
+			},
+		});
+		console.log(out.trim());
 
-	console.log("PASS pack-smoke");
+		console.log("PASS pack-smoke");
+	} finally {
+		await fixture.close();
+	}
 })().catch((e) => {
 	console.error("pack-smoke FAILED:", e.message);
 	if (e.stdout) console.error(String(e.stdout));

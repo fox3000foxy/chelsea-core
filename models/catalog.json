@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "package": "chelsea-core@0.1.0 models (models-v1 GitHub release distribution)",
+  "download": {
+    "tag": "models-v1",
+    "baseUrl": "https://github.com/fox3000foxy/chelsea-core/releases/download/models-v1",
+    "note": "The five .onnx files are NOT in the npm tarball (the 220 MB bundled tarball exceeded npm's publish size limit, HTTP 413). On first use they are downloaded from this release into ~/.cache/chelsea-core/models-v1/ (respecting $XDG_CACHE_HOME / $CHELSEA_CACHE_DIR), size+SHA-256 verified against the pins below, and reused offline. This catalog and the license texts DO ship in npm."
+  },
+  "note": "Only the five files listed here are official release assets. Hashes are SHA-256 of the .onnx bytes; scripts/audit-models.cjs verifies staged copies against them and lib/models.cjs verifies cache copies. Model weights are NOT covered by the Chelsea code license (MIT for Chelsea's own code, see LICENSE); each file keeps the license of the work it was converted from (see models/LICENSES.md).",
+  "models": [
+    {
+      "id": "fbank",
+      "file": "fbank.onnx",
+      "bytes": 908339,
+      "sha256": "ecbe193170abe98a8c0ba9299e8fe21b418145aca924e351c667b9257c3e28c8",
+      "role": "required (encoder)",
+      "source": "kiarina/MeanVC2-ONNX fbank.onnx; conversion graph (Apache-2.0) computing Kaldi log-mel features as in torchaudio.compliance.kaldi.fbank (mel filterbank values from torchaudio, BSD-2-Clause)",
+      "upstream": "https://huggingface.co/kiarina/MeanVC2-ONNX (conversion); https://github.com/pytorch/audio (torchaudio)",
+      "license": "Apache-2.0 (conversion graph, kiarina/MeanVC2-ONNX NOTICE); BSD-2-Clause (torchaudio mel filterbank values)",
+      "license_files": ["models/licenses/Apache-2.0.txt", "models/licenses/BSD-2-Clause-torchaudio.txt"]
+    },
+    {
+      "id": "asr",
+      "file": "asr.onnx",
+      "bytes": 75781489,
+      "sha256": "27b03b3c64ef89d7d0b60e686b62f84ee5ef4f9ca943d1fab6def306721e33d9",
+      "role": "required (encoder, Fast-U2++ streaming ASR, first 6 of 12 encoder layers + embedding)",
+      "source": "kiarina/MeanVC2-ONNX asr.onnx, converted from ASLP-lab/MeanVC2 revision 39cdd19522fe896c227da691314d9a0e3b995486 file fastu2pp_160ms.pt (sha256 9a372c1b7178f564a15da1cd36901d7d0c9081a2fabf53cb6cc0d971deca4928); tensor-verified 230/230 initializers exact against that checkpoint (see docs/model-audit.md)",
+      "upstream": "https://huggingface.co/ASLP-lab/MeanVC2; https://github.com/wenet-e2e/wenet (WeNet architecture, Apache-2.0)",
+      "license": "Apache-2.0 (weights: ASLP-lab/MeanVC2 HF model card license apache-2.0; conversion graph: kiarina/MeanVC2-ONNX NOTICE)",
+      "license_files": ["models/licenses/Apache-2.0.txt"]
+    },
+    {
+      "id": "gtm",
+      "file": "gtm.onnx",
+      "bytes": 17441893,
+      "sha256": "f03ff1e9da3c373445f7518fa36fc99980fe4326447235fa89ea1923f57ee224",
+      "role": "required (converter, Universal Timbre Token Encoder)",
+      "source": "kiarina/MeanVC2-ONNX gtm.onnx, converted from ASLP-lab/MeanVC2 revision 39cdd19522fe896c227da691314d9a0e3b995486 file meanvc2_120ms_40ms.safetensors (sha256 04ea21a4fb55400469e6004ae842c3e7f059f759e92946fb95123418cad5d818); tensor-verified 14/14 initializers exact",
+      "upstream": "https://huggingface.co/ASLP-lab/MeanVC2; https://github.com/ASLP-lab/MeanVC2",
+      "license": "Apache-2.0 (weights + conversion graph, see models/LICENSES.md)",
+      "license_files": ["models/licenses/Apache-2.0.txt"]
+    },
+    {
+      "id": "dit",
+      "file": "dit.onnx",
+      "bytes": 53572968,
+      "sha256": "6e56208ad1de532ffac9c0fc622049049908096dabb1b9816e9ded45a505dce3",
+      "role": "required (converter, DiT/CFM, 120ms+40ms)",
+      "source": "kiarina/MeanVC2-ONNX dit.onnx, converted from ASLP-lab/MeanVC2 revision 39cdd19522fe896c227da691314d9a0e3b995486 file meanvc2_120ms_40ms.safetensors (sha256 04ea21a4fb55400469e6004ae842c3e7f059f759e92946fb95123418cad5d818); tensor-verified 89/89 initializers exact",
+      "upstream": "https://huggingface.co/ASLP-lab/MeanVC2; https://github.com/ASLP-lab/MeanVC2; DiT backbone builds on F5-TTS (https://github.com/SWivid/F5-TTS)",
+      "license": "Apache-2.0 (weights + conversion graph, see models/LICENSES.md)",
+      "license_files": ["models/licenses/Apache-2.0.txt"]
+    },
+    {
+      "id": "freev",
+      "file": "freev.onnx",
+      "bytes": 73075887,
+      "sha256": "ace4b57404849c518fe0741522f1d55c2246541508c7493cf71b76b35fa7cc0a",
+      "role": "required (decoder/vocoder, FreeV)",
+      "source": "ONNX export of Bakerbunker/FreeV_Model_Logs checkpoint freev_g_01000000 (sha256 a2e92b9cb1278f49d41c43f8e05f09f61757e257fc1e63d2f97f4c91f4d45b9c, HF card license apache-2.0); tensor-verified 100/101 initializers exact (sole exception: inverse_basis, the computed mel pseudoinverse that defines FreeV)",
+      "upstream": "https://huggingface.co/Bakerbunker/FreeV_Model_Logs; code https://github.com/BakerBunker/FreeV (MIT, redmist/APNet2 lineage — code license only, not the weight license)",
+      "license": "Apache-2.0 (checkpoint weights, HF model card)",
+      "license_files": ["models/licenses/Apache-2.0.txt", "models/licenses/MIT-FreeV-code.txt"]
+    }
+  ],
+  "excluded": [
+    {
+      "file": "vocos.onnx",
+      "reason": "Unused by the Chelsea pipeline (decoder uses FreeV; Vocos is referenced only by the legacy smoke probe). Verified redistributable (kiarina/MeanVC2-ONNX Apache-2.0 conversion of ASLP-lab/MeanVC2 vocos.pt, sha256 f5f08602215204d1da27df5f74939084f0a9f7709fa1a1c976e330fa0391c95d) but omitted because it is not required; bundling it would add ~36 MB for no function.",
+      "license_if_bundled": "Apache-2.0 (conversion+weights); Vocos architecture MIT (models/licenses/MIT-Vocos.txt)"
+    },
+    {
+      "file": "crepe_tiny.onnx",
+      "reason": "Optional only (adaptive pitch, enabled via an explicit user-supplied path). Not required for default inference. Exact weight provenance was not tensor-verified in this audit (export script engine/tools/export_crepe.py uses torchcrepe tiny weights; torchcrepe code is MIT, Max Morrison 2020), so it is excluded under the required-only rule. Users can supply their own CREPE .onnx via adaptive()."
+    },
+    {
+      "file": "local phase-3 dit.onnx / gtm.onnx / fbank.onnx variants",
+      "reason": "The Voracle-repo variants staged in tmp/chelsea-phase3-models (dit sha256 2857366c..., gtm cd3e1117..., fbank ee775a62...) do NOT match the published kiarina conversions above (same sizes; DiT/GTM tensors correlate 0.999+ with the MeanVC2 120ms checkpoint but are not identical — an undocumented fine-tune/EMA variant). Their exact training provenance is not documented, so they are not bundled. See docs/model-audit.md."
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 #include "chelsea.h"
+#include "builtin_embeddings.hpp"
 #include "embedding_catalog.hpp"
 #include "embedding_registry.hpp"
 #include "engine.hpp"
@@ -375,6 +376,93 @@ int chelsea_embedding_register_file(
         entry.dim = kSpeakerEmbeddingDim;
         chelsea_abi::register_embedding_file(
             handle->registry, entry, overwrite != 0);
+    });
+}
+
+size_t chelsea_builtin_embedding_count() {
+    return chelsea_abi::builtin_embedding_catalog().size();
+}
+
+int chelsea_builtin_embedding_id(
+    size_t index,
+    char* buffer,
+    size_t buffer_size,
+    size_t* required_size
+) {
+    return protect([&] {
+        auto catalog = chelsea_abi::builtin_embedding_catalog();
+        if (index >= catalog.size())
+            fail(
+                CHELSEA_ERR_INVALID_ARGUMENT,
+                "Built-in embedding index out of range: got " +
+                    std::to_string(index) + ", count " +
+                    std::to_string(catalog.size()));
+        string_out(
+            catalog[index].id, buffer, buffer_size, required_size,
+            "Built-in embedding id buffer too small");
+    });
+}
+
+int chelsea_builtin_embedding_info(
+    const char* id,
+    char* sha256_out,
+    size_t sha256_capacity,
+    size_t* dim_out,
+    size_t* bytes_out
+) {
+    return protect([&] {
+        require(id, "Built-in embedding id must not be null");
+        if (sha256_out && sha256_capacity < 65)
+            fail(
+                CHELSEA_ERR_INVALID_ARGUMENT,
+                "sha256 output buffer too small (need 65 bytes)");
+        const auto* info = chelsea_abi::find_builtin_embedding(id);
+        if (!info)
+            fail(
+                CHELSEA_ERR_NOT_FOUND,
+                std::string("Unknown built-in embedding: ") + id);
+        if (dim_out)
+            *dim_out = info->dim;
+        if (bytes_out)
+            *bytes_out = info->bytes;
+        if (sha256_out)
+            std::memcpy(sha256_out, info->sha256.c_str(), 65);
+    });
+}
+
+int chelsea_builtin_embedding_load(
+    const char* id,
+    float* values_out,
+    size_t dim_out,
+    size_t* dim_required
+) {
+    return protect([&] {
+        if (dim_required)
+            *dim_required = kSpeakerEmbeddingDim;
+        require(id, "Built-in embedding id must not be null");
+        if (values_out && dim_out != kSpeakerEmbeddingDim)
+            fail(
+                CHELSEA_ERR_INVALID_ARGUMENT,
+                "Output dimension mismatch: got " +
+                    std::to_string(dim_out) + ", expected " +
+                    std::to_string(kSpeakerEmbeddingDim));
+        auto values = chelsea_abi::load_builtin_embedding(id);
+        if (values_out)
+            for (size_t i = 0; i < kSpeakerEmbeddingDim; ++i)
+                values_out[i] = values[i];
+    });
+}
+
+int chelsea_embedding_register_builtin(
+    chelsea_handle* handle,
+    const char* id,
+    int overwrite
+) {
+    return protect([&] {
+        require(handle);
+        require(id, "Built-in embedding id must not be null");
+        chelsea_abi::register_builtin_embedding(
+            handle->registry, id, overwrite != 0);
     });
 }
 

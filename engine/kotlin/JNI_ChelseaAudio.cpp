@@ -312,6 +312,28 @@ Java_chelsea_ChelseaNative_nativeLoadEmbeddingFile(
     return to_float_array(env, values.data(), values.size());
 }
 
+JNIEXPORT jint JNICALL
+Java_chelsea_ChelseaNative_nativeRegisterBuiltinEmbedding(
+    JNIEnv* env, jclass, jlong handle, jstring id, jboolean overwrite
+) {
+    std::string i = from_jstring(env, id);
+    return chelsea_audio_embedding_register_builtin(
+        as_handle(handle), i.c_str(), overwrite ? 1 : 0);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_chelsea_ChelseaNative_nativeLoadBuiltinEmbedding(
+    JNIEnv* env, jclass, jstring id
+) {
+    std::string i = from_jstring(env, id);
+    std::vector<float> values(chelsea_embedding_dim());
+    size_t required = 0;
+    int rc = chelsea_builtin_embedding_load(i.c_str(), values.data(), values.size(), &required);
+    check_rc(env, rc);
+    if (rc != CHELSEA_OK) return nullptr;
+    return to_float_array(env, values.data(), values.size());
+}
+
 JNIEXPORT jobjectArray JNICALL
 Java_chelsea_ChelseaNative_nativeInspectEmbeddingFile(
     JNIEnv* env, jclass, jstring path

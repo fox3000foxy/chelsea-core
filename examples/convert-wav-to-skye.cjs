@@ -1,14 +1,18 @@
 "use strict";
 
 /**
- * Example: convert a WAV file to the "Skye" target voice with
+ * Example: convert a WAV file to a target voice with
  * chelsea-core's offline `convertWav`.
  *
- * Everything voice-specific is supplied by YOU — nothing is bundled:
- *
- *   --models DIR       Chelsea model sessions directory (fbank/asr/gtm/
- *                      dit/vocos/... .onnx files you have the rights to use)
- *   --embedding FILE   Your legitimate Skye embedding: a .npy file
+ *   --models DIR       Optional explicit models directory override
+ *                      (fbank/asr/gtm/dit/freev .onnx files you have the
+ *                      rights to use). Omit to use the staged models/
+ *                      tree when present, else the verified cache
+ *                      (first-use download, see models/LICENSES.md).
+ *   --builtin ID       One of the seven bundled built-in embeddings
+ *                      (phase 9: skye, sebastien, axel, harper, quinn,
+ *                      justus, solara — see docs/embeddings.md).
+ *   --embedding FILE   Or a user-supplied embedding: a .npy file
  *                      (float32, shape (256,)) or a raw little-endian
  *                      float32 file of exactly 256 values. A private or
  *                      unreviewed Flamingo pack must never be bundled
@@ -19,16 +23,17 @@
  *                      corpus sample such as LibriSpeech, CC BY 4.0)
  *   --out FILE.wav     Destination WAV (48 kHz mono, pcm16 by default)
  *
- * If --embedding is omitted, the example falls back to the package's
- * deterministic SYNTHETIC test embedding and labels the run loudly:
- * the output is a mechanics test, NOT Skye. (Phase 7 located a
- * legitimate LOCAL MeanVC2 Skye fixture — the public Voracle v1.0.1
- * APK extraction, hash-pinned in the public catalogs; see
- * docs/embeddings.md "Provenance". It is used for local listening
- * checks only and is NOT bundled: supply your own authorized copy
- * here. Note the unrelated Beatrice "skye" voice (a speaker index in
- * the Beatrice/Flamingo pack) is a different embedding space and
- * must never be passed off as this MeanVC2 embedding.)
+ * If neither --builtin nor --embedding is given, the example falls
+ * back to the package's deterministic SYNTHETIC test embedding and
+ * labels the run loudly: the output is a mechanics test, NOT a real
+ * voice. (Phase 7 located a legitimate LOCAL MeanVC2 Skye fixture —
+ * the public Voracle v1.0.1 APK extraction, hash-pinned in the public
+ * catalogs; phase 9 ships that same pinned set as built-ins with
+ * owner-confirmed redistribution permission — see
+ * docs/embeddings.md. Note the unrelated Beatrice "skye" voice (a
+ * speaker index in the Beatrice/Flamingo pack) is a different
+ * embedding space and must never be passed off as this MeanVC2
+ * embedding.)
  *
  * Usage:
  *   node examples/convert-wav-to-skye.cjs \
@@ -45,7 +50,12 @@
 
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { Chelsea, convertWav, syntheticEmbedding } = require("../lib/index.cjs");
+const {
+	Chelsea,
+	convertWav,
+	loadBuiltinEmbedding,
+	syntheticEmbedding,
+} = require("../lib/index.cjs");
 
 /**
  * Parse CLI flags of the form `--name value`.
@@ -128,32 +138,51 @@ async function loadEmbeddingFile(file) {
 	const models = flags.models;
 	const input = flags.input;
 	const out = flags.out;
-	if (!models || !input || !out) {
+	if (!input || !out) {
 		console.error(
-			"usage: node examples/convert-wav-to-skye.cjs --models DIR --input FILE.wav --out FILE.wav [--embedding FILE]",
+			"usage: node examples/convert-wav-to-skye.cjs [--models DIR] --input FILE.wav --out FILE.wav [--builtin ID | --embedding FILE]",
 		);
+		process.exit(2);
+	}
+	if (flags.builtin && flags.embedding) {
+		console.error("error: pass only one of --builtin or --embedding");
 		process.exit(2);
 	}
 
 	/** @type {Float32Array} */
 	let target;
 	let synthetic = false;
-	if (flags.embedding) {
+	/** @type {string} */
+	let label = "USER TARGET";
+	if (flags.builtin) {
+		const builtin = loadBuiltinEmbedding(flags.builtin);
+		target = builtin.values;
+		label = `BUILTIN ${builtin.id.toUpperCase()}`;
+		console.log(
+			`embedding: built-in ${builtin.id} (${target.length} values, sha256 ${builtin.sha256.slice(0, 12)}…)`,
+		);
+	} else if (flags.embedding) {
 		target = await loadEmbeddingFile(path.resolve(flags.embedding));
 		console.log(
 			`embedding: ${path.resolve(flags.embedding)} (${target.length} values, user-supplied)`,
 		);
 	} else {
 		synthetic = true;
+		label = "SYNTHETIC TEST";
 		target = syntheticEmbedding();
 		console.log(
-			"WARNING: no --embedding supplied — using the SYNTHETIC TEST embedding. This output is a mechanics test, NOT Skye.",
+			"WARNING: no --builtin/--embedding supplied — using the SYNTHETIC TEST embedding. This output is a mechanics test, NOT a real voice.",
 		);
 	}
 
 	// Chelsea.create validates the target dimension/finiteness against
-	// the addon (INVALID_ARGUMENT naming the expected length).
-	const v = await Chelsea.create(path.resolve(models), target);
+	// the addon (INVALID_ARGUMENT naming the expected length). Without
+	// --models the bundled models resolve by default; an explicit
+	// --models (or $CHELSEA_MODELS) overrides and must exist.
+	const v = models
+		? await Chelsea.create(path.resolve(models), target)
+		: await Chelsea.create(target);
+	if (!models) console.log(`models: ${v.modelsPath}`);
 	try {
 		const tIo0 = performance.now();
 		const inputBytes = await fs.readFile(path.resolve(input));
@@ -164,7 +193,7 @@ async function loadEmbeddingFile(file) {
 		const ioWriteMs = performance.now() - tIo1;
 		const { stats, timings } = result;
 		console.log(
-			`${synthetic ? "SYNTHETIC TEST" : "SKYE"} conversion: ${stats.inputFrames} frames @ ${stats.inputSampleRate} Hz (${stats.inputChannels} ch) → ${stats.outputSeconds.toFixed(2)} s out (${stats.outputSamples} samples), ${stats.frames} engine frames, tail ${stats.finishTailKept ? "kept" : "dropped"}`,
+			`${label} conversion: ${stats.inputFrames} frames @ ${stats.inputSampleRate} Hz (${stats.inputChannels} ch) → ${stats.outputSeconds.toFixed(2)} s out (${stats.outputSamples} samples), ${stats.frames} engine frames, tail ${stats.finishTailKept ? "kept" : "dropped"}`,
 		);
 		console.log(
 			`timings: read ${ioReadMs.toFixed(1)} ms, decode ${timings.decodeMs.toFixed(1)} ms, init(reset) ${timings.initMs.toFixed(1)} ms, convert ${timings.convertMs.toFixed(1)} ms, encode ${timings.encodeMs.toFixed(1)} ms, write ${ioWriteMs.toFixed(1)} ms`,

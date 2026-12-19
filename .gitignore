@@ -4,6 +4,10 @@
 *.onnx
 *.weights
 *.f32
+# Phase 9: the seven allowlisted built-in embeddings are shipped data
+# (canonical copies; see docs/embeddings.md "Built-in catalog").
+!/embeddings/builtins/*.f32
+!/python/chelsea_core/builtins/*.f32
 *.npy
 *.npz
 *.so
@@ -21,6 +25,8 @@ node_modules/
 /python/build/
 /python/dist/
 *.egg-info/
+# Phase 8: staged platform-wheel native libraries (local build artifacts)
+/python/chelsea_core/_native/
 
 # --- adapted from itsrealfortune/module-template .gitignore (MIT — see LICENSE-MIT) ---
 

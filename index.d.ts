@@ -6,8 +6,12 @@
  * does all DSP/ONNX work; this package adds loading, validation, and
  * (for `Chelsea`) worker-thread serialization only.
  *
- * NOTE: there is currently no published / licensed release. Do not
- * publish until the dependency and license audit in ROADMAP.md passes.
+ * NOTE: 0.1.0 models-v1 distribution — the npm tarball carries no
+ * ONNX weights (only models/catalog.json pins + license texts);
+ * models download on first use from the GitHub release `models-v1`
+ * into the per-user cache. Chelsea's own code is MIT
+ * (Copyright (c) 2026 fox3000foxy, see LICENSE); model weights keep
+ * their own licenses (models/LICENSES.md).
  */
 
 /** Numeric codes mirroring `CHELSEA_ERR_*` in chelsea.h. */
@@ -54,6 +58,22 @@ export class ChelseaError extends Error {
 /** Samples per `process()` frame: exactly 960 mono samples at 48 kHz. */
 export const FRAME_SAMPLES: 960;
 
+/** Progress event emitted while first-use models download. */
+export interface ModelDownloadProgressInfo {
+	/** Bare file name being downloaded (e.g. `"asr.onnx"`). */
+	file: string;
+	/** Bytes written so far. */
+	downloadedBytes: number;
+	/** Expected total bytes (catalog pin). */
+	totalBytes: number;
+	/** Completion 0..100. */
+	percent: number;
+	/** Smoothed throughput estimate (bytes/second). */
+	bytesPerSecond: number;
+	/** True on the final event for this file. */
+	done: boolean;
+}
+
 export interface ChelseaOptions {
 	/**
 	 * Explicit path to `chelsea_node.node`. Overrides $CHELSEA_ADDON and
@@ -61,6 +81,54 @@ export interface ChelseaOptions {
 	 * When given, the path MUST exist or resolution throws ChelseaError.
 	 */
 	addon?: string;
+	/**
+	 * Explicit models directory (custom override). Overrides
+	 * $CHELSEA_MODELS and the managed cache/bundled resolution. When
+	 * given, the directory MUST exist or resolution throws ChelseaError,
+	 * and it is used exactly as given (no download, no hash checks).
+	 * Omit to use the staged `models/` tree when present, else the
+	 * verified cache (downloading on first use).
+	 */
+	models?: string;
+	/**
+	 * Cache root for downloaded models (default `$CHELSEA_CACHE_DIR`,
+	 * else `$XDG_CACHE_HOME/chelsea-core`, else
+	 * `~/.cache/chelsea-core`). The pinned files live in its
+	 * `models-v1/` subdirectory. Ignored with an explicit `models`.
+	 */
+	cacheDir?: string;
+	/**
+	 * Download base URL override (default: catalog `download.baseUrl`,
+	 * the GitHub release `models-v1`; `$CHELSEA_MODELS_BASE_URL` also
+	 * honoured). Per-file URLs are `<baseUrl>/<file>`.
+	 */
+	modelBaseUrl?: string;
+	/**
+	 * Allow first-use model downloads (default true;
+	 * `$CHELSEA_DOWNLOAD_MODELS=0` disables). When false and no usable
+	 * models exist, creation/resolution fails with an actionable
+	 * ChelseaError. Explicit overrides are unaffected.
+	 */
+	downloadModels?: boolean;
+	/**
+	 * Suppress terminal download progress (default false;
+	 * `$CHELSEA_MODELS_SILENT=1` forces silent). Progress is also
+	 * auto-suppressed when stderr is not a TTY; `onProgress` callbacks
+	 * fire regardless.
+	 */
+	silent?: boolean;
+	/** Progress callback for every chunk and completed file. */
+	onProgress?: (info: ModelDownloadProgressInfo) => void;
+	/** Socket-inactivity timeout per download request, ms (default 120000). */
+	downloadTimeoutMs?: number;
+	/** Cross-process download-lock wait cap, ms (default 900000). */
+	lockTimeoutMs?: number;
+}
+
+/** Options-object form of Chelsea.create()/new ChelseaSync(). */
+export interface ChelseaCreateOptions extends ChelseaOptions {
+	/** Direct target embedding (exact dim, finite). */
+	target: Float32Array;
 }
 
 export interface ConfigureOptions {
@@ -88,6 +156,8 @@ export interface ConfigureOptions {
 export interface ChelseaHandle {
 	/** Resolved path of the loaded `chelsea_node.node` addon. */
 	readonly addonPath: string;
+	/** Resolved models directory (bundled default or explicit override). */
+	readonly modelsPath: string;
 	/** Expected speaker-embedding dimension (256 for the current models). */
 	readonly embeddingDim: number;
 	/** Packed native ABI version: (major << 16) | (minor << 8) | patch. */
@@ -207,8 +277,8 @@ export interface ChelseaHandle {
 	/**
 	 * Load an embedding file (.f32 raw f32le or restricted .npy) from
 	 * disk and register it under `name`. The native core validates
-	 * dimension, finiteness, and the optional sha256 pin; no voice
-	 * assets are bundled (see docs/embeddings.md).
+	 * dimension, finiteness, and the optional sha256 pin (see
+	 * docs/embeddings.md; the seven built-ins are separate).
 	 *
 	 * @param name Catalog-style id ([a-z0-9][a-z0-9._-]{0,63}).
 	 * @param file Path to a `.f32` or `.npy` embedding file.
@@ -220,6 +290,21 @@ export interface ChelseaHandle {
 		name: string,
 		file: string,
 		options?: RegisterEmbeddingFileOptions,
+	): Promise<void> | void;
+	/**
+	 * Register a built-in embedding under its own id (phase 9; seven
+	 * allowlisted ids — see listBuiltinEmbeddings). The native core
+	 * validates the embedded copy (dimension/finiteness/SHA-256 pin).
+	 *
+	 * @param id Built-in embedding id.
+	 * @param options Optional overwrite flag.
+	 * @returns Nothing.
+	 * @throws ChelseaError NOT_FOUND for unknown ids; ALREADY_EXISTS
+	 *   for duplicates (unless overwrite).
+	 */
+	registerBuiltinEmbedding(
+		id: string,
+		options?: RegisterBuiltinEmbeddingOptions,
 	): Promise<void> | void;
 
 	/**
@@ -270,8 +355,22 @@ export class Chelsea implements ChelseaHandle {
 		target: Float32Array,
 		options?: ChelseaOptions,
 	): Promise<Chelsea>;
+	/** Bundled-models form: models resolve from $CHELSEA_MODELS or the bundled `models/` directory. */
+	static create(
+		models: null | undefined,
+		target: Float32Array,
+		options?: ChelseaOptions,
+	): Promise<Chelsea>;
+	/** Bundled-models shorthand: `Chelsea.create(target)`. */
+	static create(
+		target: Float32Array,
+		options?: ChelseaOptions,
+	): Promise<Chelsea>;
+	/** Options-object form: `Chelsea.create({ target, models?, addon? })`. */
+	static create(options: ChelseaCreateOptions): Promise<Chelsea>;
 
 	readonly addonPath: string;
+	readonly modelsPath: string;
 	readonly embeddingDim: number;
 	readonly abiVersion: number;
 	readonly closed: boolean;
@@ -354,6 +453,15 @@ export class Chelsea implements ChelseaHandle {
 		file: string,
 		options?: RegisterEmbeddingFileOptions,
 	): Promise<void>;
+	/**
+	 * @param id Built-in embedding id (see listBuiltinEmbeddings).
+	 * @param options Optional overwrite flag.
+	 * @returns Nothing; rejects NOT_FOUND for unknown ids.
+	 */
+	registerBuiltinEmbedding(
+		id: string,
+		options?: RegisterBuiltinEmbeddingOptions,
+	): Promise<void>;
 
 	/**
 	 * Idempotent. Waits for queued calls to settle, then destroys the
@@ -389,8 +497,19 @@ export class ChelseaSync implements ChelseaHandle {
 	 *   when the addon cannot be found/loaded or native create fails.
 	 */
 	constructor(models: string, target: Float32Array, options?: ChelseaOptions);
+	/** Bundled-models form: models resolve from $CHELSEA_MODELS or the bundled `models/` directory. */
+	constructor(
+		models: null | undefined,
+		target: Float32Array,
+		options?: ChelseaOptions,
+	);
+	/** Bundled-models shorthand: `new ChelseaSync(target)`. */
+	constructor(target: Float32Array, options?: ChelseaOptions);
+	/** Options-object form: `new ChelseaSync({ target, models?, addon? })`. */
+	constructor(options: ChelseaCreateOptions);
 
 	readonly addonPath: string;
+	readonly modelsPath: string;
 	readonly embeddingDim: number;
 	readonly abiVersion: number;
 	readonly closed: boolean;
@@ -480,6 +599,16 @@ export class ChelseaSync implements ChelseaHandle {
 		file: string,
 		options?: RegisterEmbeddingFileOptions,
 	): void;
+	/**
+	 * @param id Built-in embedding id (see listBuiltinEmbeddings).
+	 * @param options Optional overwrite flag.
+	 * @returns Nothing.
+	 * @throws ChelseaError NOT_FOUND for unknown ids.
+	 */
+	registerBuiltinEmbedding(
+		id: string,
+		options?: RegisterBuiltinEmbeddingOptions,
+	): void;
 
 	/**
 	 * Idempotent. Releases the native handle exactly once.
@@ -502,6 +631,16 @@ export function createChelsea(
 	target: Float32Array,
 	options?: ChelseaOptions,
 ): Promise<Chelsea>;
+export function createChelsea(
+	models: null | undefined,
+	target: Float32Array,
+	options?: ChelseaOptions,
+): Promise<Chelsea>;
+export function createChelsea(
+	target: Float32Array,
+	options?: ChelseaOptions,
+): Promise<Chelsea>;
+export function createChelsea(options: ChelseaCreateOptions): Promise<Chelsea>;
 
 /**
  * Factory equivalent to `new ChelseaSync(...)`.
@@ -517,6 +656,16 @@ export function createChelseaSync(
 	target: Float32Array,
 	options?: ChelseaOptions,
 ): ChelseaSync;
+export function createChelseaSync(
+	models: null | undefined,
+	target: Float32Array,
+	options?: ChelseaOptions,
+): ChelseaSync;
+export function createChelseaSync(
+	target: Float32Array,
+	options?: ChelseaOptions,
+): ChelseaSync;
+export function createChelseaSync(options: ChelseaCreateOptions): ChelseaSync;
 
 /**
  * Resolve the `chelsea_node.node` path or throw ChelseaError.
@@ -526,6 +675,82 @@ export function createChelseaSync(
  * @throws ChelseaError INTERNAL when no candidate exists.
  */
 export function resolveAddonPath(override?: string | ChelseaOptions): string;
+
+/**
+ * Resolve the models directory (synchronous): explicit argument /
+ * `options.models` / `$CHELSEA_MODELS` (must exist, used as-is) wins,
+ * then a complete staged `<package>/models/` tree, then the verified
+ * cache — filling a cold cache via a bounded child-process download
+ * unless `options.downloadModels` is false.
+ *
+ * @param override Explicit path or options object; must exist when given.
+ * @param options Options carrying an explicit `models` path and download/cache settings.
+ * @returns Absolute models directory.
+ * @throws ChelseaError INTERNAL when no candidate exists/is complete and downloading is disabled or fails.
+ */
+export function resolveModelsPath(
+	override?: string | ChelseaOptions | null,
+	options?: ChelseaOptions,
+): string;
+
+/**
+ * Resolve the models directory asynchronously: same precedence as
+ * {@link resolveModelsPath}, but a cold cache is filled in-process
+ * (streaming download + verification, no child process).
+ *
+ * @param override Explicit path or options object; must exist when given.
+ * @param options Options carrying an explicit `models` path and download/cache settings.
+ * @returns Absolute models directory.
+ * @throws ChelseaError INTERNAL when no candidate exists/is complete and downloading is disabled or fails. Rejects.
+ */
+export function resolveModelsPathAsync(
+	override?: string | ChelseaOptions | null,
+	options?: ChelseaOptions,
+): Promise<string>;
+
+/**
+ * Ensure the pinned models are present and verified in the cache,
+ * downloading any missing/corrupt files (asynchronous, in-process).
+ * A complete verified cache resolves with zero network access.
+ *
+ * @param options Download/cache options.
+ * @returns Absolute cached models directory (`<cache>/models-v1`).
+ * @throws ChelseaError INTERNAL when downloading is disabled or any download/verification fails.
+ */
+export function ensureModelsDownloaded(
+	options?: ChelseaOptions,
+): Promise<string>;
+
+/**
+ * Synchronous form of {@link ensureModelsDownloaded} (cold caches are
+ * filled by a bounded child-process downloader).
+ *
+ * @param options Download/cache options.
+ * @returns Absolute cached models directory (`<cache>/models-v1`).
+ * @throws ChelseaError INTERNAL when downloading is disabled or the downloader fails.
+ */
+export function ensureModelsDownloadedSync(options?: ChelseaOptions): string;
+
+/**
+ * Per-user models cache root (`$CHELSEA_CACHE_DIR`, else
+ * `$XDG_CACHE_HOME/chelsea-core`, else `~/.cache/chelsea-core`).
+ *
+ * @param options Options carrying an explicit `cacheDir`.
+ * @returns Absolute cache root path (creates nothing).
+ */
+export function getModelCacheDir(options?: ChelseaOptions): string;
+
+/**
+ * Cached pinned-models directory (`<cacheRoot>/models-v1`; pure path
+ * math, creates nothing, downloads nothing).
+ *
+ * @param options Options carrying `cacheDir` / `modelBaseUrl` settings.
+ * @returns Absolute cached models directory path.
+ */
+export function getCachedModelsDir(options?: ChelseaOptions): string;
+
+/** Absolute path of the bundled `models/` directory in this package. */
+export function getBundledModelsDir(): string;
 
 /**
  * Speaker-embedding dimension reported by the loaded addon.
@@ -653,6 +878,87 @@ export function loadEmbeddingCatalog(
 	catalogPath: string,
 	options?: LoadEmbeddingCatalogOptions,
 ): Promise<{ ids: string[]; entries: RegisteredEmbeddingSummary[] }>;
+
+// =========================================================================
+// Phase 9: built-in embedding catalog (seven allowlisted MeanVC2 voices)
+// =========================================================================
+
+/** Options for `registerBuiltinEmbedding` on Chelsea/ChelseaSync. */
+export interface RegisterBuiltinEmbeddingOptions {
+	/** Replace an existing registry entry when true. */
+	overwrite?: boolean;
+}
+
+/** One built-in embedding entry (see docs/embeddings.md). */
+export interface BuiltinEmbeddingEntry {
+	id: string;
+	file: string;
+	engine: "meanvc2";
+	dim: number;
+	bytes: number;
+	sha256: string;
+	license: string | null;
+	source: string | null;
+}
+
+/** Loaded built-in embedding values plus facts. */
+export interface LoadedBuiltinEmbedding {
+	id: string;
+	values: Float32Array;
+	dim: number;
+	bytes: number;
+	sha256: string;
+	license: string | null;
+	source: string | null;
+}
+
+/** Facts returned by inspecting one built-in embedding. */
+export interface BuiltinEmbeddingInfo {
+	id: string;
+	dim: number;
+	bytes: number;
+	sha256: string;
+}
+
+/**
+ * List the seven built-in embeddings in catalog order (pure
+ * JavaScript over the bundled files; the addon is not needed).
+ *
+ * @returns Entries with id/file/engine/dim/bytes/sha256 + provenance notes.
+ * @throws ChelseaError INVALID_ARGUMENT if bundled data fails verification.
+ */
+export function listBuiltinEmbeddings(): BuiltinEmbeddingEntry[];
+
+/**
+ * Inspect one built-in embedding without returning duplicate values.
+ *
+ * @param id Built-in embedding id.
+ * @returns Built-in facts.
+ * @throws ChelseaError INVALID_ARGUMENT on empty id; NOT_FOUND when unknown.
+ */
+export function inspectBuiltinEmbedding(id: string): BuiltinEmbeddingInfo;
+
+/**
+ * Load one built-in embedding's values (verified against its SHA-256 pin).
+ *
+ * @param id Built-in embedding id.
+ * @returns Loaded built-in + facts.
+ * @throws ChelseaError INVALID_ARGUMENT on empty id; NOT_FOUND when unknown.
+ */
+export function loadBuiltinEmbedding(id: string): LoadedBuiltinEmbedding;
+
+/**
+ * Register every built-in embedding on `handle` (sync or async).
+ *
+ * @param handle Ready Chelsea handle.
+ * @param options Optional overwrite flag.
+ * @returns Registered ids + per-entry facts (no values).
+ * @throws ChelseaError INVALID_ARGUMENT on handle/data problems.
+ */
+export function loadBuiltinCatalog(
+	handle: ChelseaHandle,
+	options?: { overwrite?: boolean },
+): Promise<{ ids: string[]; entries: BuiltinEmbeddingEntry[] }>;
 
 // =========================================================================
 // Phase 5: Web Streams adapters + offline WAV conversion

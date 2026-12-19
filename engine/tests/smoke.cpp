@@ -15,8 +15,10 @@ int main() {
               << OrtGetApiBase()->GetVersionString()
               << std::endl;
 
+    // Production-required model set (0.1.0 bundled models/). Vocos is
+    // unused by the Chelsea pipeline and is not bundled.
     for (const auto* name : {
-        "fbank", "asr", "gtm", "dit", "freev", "vocos"
+        "fbank", "asr", "gtm", "dit", "freev"
     }) {
         try {
             std::string path =

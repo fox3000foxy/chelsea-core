@@ -8,11 +8,15 @@ JNI APIs. Streaming (arbitrary chunk buffering, f32le PCM) lives in
 :mod:`chelsea_core.wav`, and the asyncio adapter in
 :mod:`chelsea_core.async_adapter`.
 
-Requirements: ``libchelsea.so`` (and its ``libonnxruntime.so``
-dependency, found via ``$ORIGIN`` when staged next to it) loadable via
-the ``CHELSEA_LIB`` environment variable, the staged Linux prebuild
-next to this source tree, or the default loader search path. No
-third-party packages are required; sequences of floats are accepted
+Requirements: the platform ``libchelsea`` shared library (and its
+ONNX Runtime companion, found next to it via
+``$ORIGIN``/``@loader_path``/the Windows DLL search path when staged
+together) loadable via the ``CHELSEA_LIB`` environment variable, the
+bundled ``chelsea_core/_native/`` directory of a platform wheel, the
+staged prebuild for this host platform next to this source tree
+(``prebuilds/<platform>-<arch>[-glibc]/``), or the default loader
+search path. See ``docs/distribution.md`` for the platform matrix.
+No third-party packages are required; sequences of floats are accepted
 and converted via ``array('f')`` semantics (exact IEEE-754 binary32
 rounding, ``-0.0`` preserved).
 
@@ -34,6 +38,8 @@ from __future__ import annotations
 import ctypes
 import math
 import os
+import platform
+import sys
 from pathlib import Path
 from typing import Sequence
 
@@ -101,42 +107,118 @@ class ChelseaError(RuntimeError):
         )
 
 
-def _prebuild_candidate() -> str | None:
-    """Staged Linux prebuild next to this source tree, if present.
+def _platform_tag() -> str:
+    """Node-style ``<platform>-<arch>`` tag for this host (phase 8).
 
-    Layout when run from the repository: ``<repo>/prebuilds/
-    linux-x64-glibc/libchelsea.so.2`` (``$ORIGIN``-linked to its
-    ONNX Runtime companions staged in the same directory). When the
-    package is installed into site-packages this path simply does not
-    exist and is skipped.
+    Mirrors the Node prebuild directory names: ``linux-x64``,
+    ``linux-arm64``, ``darwin-arm64``, ``win32-x64``, ... Windows
+    machine names (``AMD64``) and ``aarch64`` are normalised to the
+    ``x64``/``arm64`` spellings used by Node's ``process.arch``.
     """
+    machine = (platform.machine() or "").lower()
+    arch = {
+        "amd64": "x64",
+        "x86_64": "x64",
+        "arm64": "arm64",
+        "aarch64": "arm64",
+    }.get(machine, machine or "x64")
+    if sys.platform.startswith("win"):
+        plat = "win32"
+    elif sys.platform == "darwin":
+        plat = "darwin"
+    elif sys.platform.startswith("linux"):
+        plat = "linux"
+    else:  # pragma: no cover - other sys.platform values
+        plat = sys.platform
+    return f"{plat}-{arch}"
+
+
+def _library_filenames() -> list[str]:
+    """``libchelsea`` filenames for this platform, most specific first."""
+    if sys.platform.startswith("win"):
+        return ["chelsea.dll"]
+    if sys.platform == "darwin":
+        return ["libchelsea.dylib"]
+    return ["libchelsea.so.2", "libchelsea.so"]
+
+
+def _candidate_libraries() -> list[str]:
+    """Ordered ``libchelsea`` search list (phase 8, platform-aware).
+
+    1. ``$CHELSEA_LIB`` (explicit; tried first, failures are reported).
+    2. Bundled platform-wheel directory ``chelsea_core/_native/``.
+    3. Package directory itself.
+    4. Source-tree ``prebuilds/<tag>-glibc`` (Linux), ``prebuilds/<tag>``
+       for this host platform, then the legacy Linux x64 glibc layout.
+       Only directories matching this host are ever considered, so a
+       multi-platform staging tree is safe.
+    5. Loader search-path names for this platform.
+    """
+    candidates: list[str] = []
+    seen: set[str] = set()
+
+    def push(p: str) -> None:
+        if p and p not in seen:
+            seen.add(p)
+            candidates.append(p)
+
+    env = os.environ.get("CHELSEA_LIB")
+    if env:
+        push(env)
     here = Path(__file__).resolve()
-    # python/chelsea_core/_core.py -> parents[2] is the repo root;
-    # site-packages/chelsea_core/_core.py -> a non-existent path.
+    names = _library_filenames()
+    for name in names:
+        push(str(here.parent / "_native" / name))
+    for name in names:
+        push(str(here.parent / name))
+    tag = _platform_tag()
+    prebuild_dirs: list[str] = []
+    if tag.startswith("linux-"):
+        prebuild_dirs.append(f"{tag}-glibc")
+        prebuild_dirs.append(f"{tag}-musl")
+    prebuild_dirs.append(tag)
     for anchor in here.parents:
-        cand = anchor / "prebuilds" / "linux-x64-glibc" / "libchelsea.so.2"
-        if cand.is_file():
-            return str(cand)
+        for dirname in prebuild_dirs:
+            for name in names:
+                cand = anchor / "prebuilds" / dirname / name
+                if cand.is_file():
+                    push(str(cand))
+    candidates += names
+    return candidates
+
+
+def _prebuild_candidate() -> str | None:
+    """First existing staged/bundled candidate for this host, if any."""
+    for cand in _candidate_libraries():
+        if os.path.isfile(cand):
+            return cand
     return None
 
 
 def _load_library() -> ctypes.CDLL:
-    """Load libchelsea via ``CHELSEA_LIB``, the staged prebuild, or defaults."""
-    candidates: list[str] = []
-    env = os.environ.get("CHELSEA_LIB")
-    if env:
-        candidates.append(env)
-    prebuild = _prebuild_candidate()
-    if prebuild:
-        candidates.append(prebuild)
-    candidates += ["libchelsea.so", "libchelsea.so.2", "chelsea.dll", "libchelsea.dylib"]
+    """Load libchelsea via ``CHELSEA_LIB``, bundled/staged prebuilds, or defaults."""
+    candidates = _candidate_libraries()
     last_err: OSError | None = None
+    dll_dirs = []
     for cand in candidates:
         try:
+            if sys.platform.startswith("win") and os.path.isfile(cand):
+                # Windows: dependent DLLs (onnxruntime.dll)
+                # sitting next to chelsea.dll must be findable — register
+                # that directory for the process load search.
+                dll_dirs.append(os.add_dll_directory(os.path.dirname(os.path.abspath(cand))))
             return ctypes.CDLL(cand)
         except OSError as exc:  # pragma: no cover - exercised by host tests
             last_err = exc
-    raise RuntimeError(f"Cannot load libchelsea (set CHELSEA_LIB): {last_err}") from last_err
+    for handle in dll_dirs:
+        try:
+            handle.close()
+        except OSError:
+            pass
+    raise RuntimeError(
+        f"Cannot load libchelsea ({_platform_tag()}; set CHELSEA_LIB): tried "
+        f"{', '.join(candidates)}: {last_err}"
+    ) from last_err
 
 
 def _float_array(values: Sequence[float], expected: int | None = None, what: str = "values") -> ctypes.Array:
@@ -306,6 +388,14 @@ class ChelseaAudio:
             _reg_file.argtypes = [
                 ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p,
                 ctypes.c_char_p, ctypes.c_int,
+            ]
+        # Phase 9: built-in registration (chelsea_audio_embedding_register_builtin,
+        # ABI 1.2); same older-library policy as above.
+        _reg_builtin = getattr(lib, "chelsea_audio_embedding_register_builtin", None)
+        if _reg_builtin is not None:
+            _reg_builtin.restype = ctypes.c_int
+            _reg_builtin.argtypes = [
+                ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int,
             ]
 
     # -- helpers -----------------------------------------------------------
@@ -518,7 +608,8 @@ class ChelseaAudio:
         finite values, optional 64-hex ``sha256`` pin) — see
         ``docs/embeddings.md``. ``name`` must be a catalog-style id
         (``[a-z0-9][a-z0-9._-]{0,63}``). Failures never mutate the
-        registry. No voice assets are bundled by Chelsea.
+        registry. For the seven bundled built-ins see
+        ``register_builtin_embedding``.
         """
         self._ensure_open()
         if not name:
@@ -538,5 +629,37 @@ class ChelseaAudio:
             str(name).encode("utf-8"),
             str(path).encode("utf-8"),
             sha256.encode("ascii") if sha256 else None,
+            1 if overwrite else 0,
+        ))
+
+    def register_builtin_embedding(
+        self,
+        emb_id: str,
+        overwrite: bool = False,
+    ) -> None:
+        """Register a built-in embedding under its own id (phase 9).
+
+        ``emb_id`` must be one of the seven allowlisted built-ins
+        (see ``chelsea_core.embeddings.list_builtin_embeddings``);
+        the shared C++ core validates the embedded copy (dimension,
+        finiteness, SHA-256 pin). Unknown ids raise NOT_FOUND and
+        never mutate the registry. See ``docs/embeddings.md``.
+        """
+        self._ensure_open()
+        if not emb_id:
+            raise ChelseaError(
+                CHELSEA_ERR_INVALID_ARGUMENT,
+                "Built-in embedding id must be a non-empty string",
+            )
+        fn = getattr(self._lib, "chelsea_audio_embedding_register_builtin", None)
+        if fn is None:
+            raise ChelseaError(
+                CHELSEA_ERR_INTERNAL,
+                "libchelsea predates ABI 1.2 (no chelsea_audio_embedding_register_builtin); "
+                "rebuild libchelsea or use load_builtin_embedding() + register_embedding()",
+            )
+        self._check(fn(
+            self.handle,
+            str(emb_id).encode("utf-8"),
             1 if overwrite else 0,
         ))

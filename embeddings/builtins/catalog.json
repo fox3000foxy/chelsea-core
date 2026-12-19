@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "embeddings": [
+    {
+      "id": "skye",
+      "file": "skye.f32",
+      "engine": "meanvc2",
+      "dim": 256,
+      "sha256": "3542dfa239d636b47fab72588c73f705007eb4b556d9a2ff58b7508440b9e4ad",
+      "license": "Redistribution in Chelsea Core confirmed by the project owner (owner confirmation 2026-12-19, phase 9; see docs/embeddings.md); no license name is asserted for this asset here.",
+      "source": "Original public Voracle MeanVC2 catalog (fox3000foxy/Voracle voices.json), voices/skye.f32; SHA-256 verified against that catalog."
+    },
+    {
+      "id": "sebastien",
+      "file": "sebastien.f32",
+      "engine": "meanvc2",
+      "dim": 256,
+      "sha256": "6ae6f8c21c9426bf9c407017e7e2345d3789b4e1d67add40dda0522512b0f044",
+      "license": "Redistribution in Chelsea Core confirmed by the project owner (owner confirmation 2026-12-19, phase 9; see docs/embeddings.md); no license name is asserted for this asset here.",
+      "source": "Original public Voracle MeanVC2 catalog (fox3000foxy/Voracle voices.json), voices/sebastien.f32; SHA-256 verified against that catalog."
+    },
+    {
+      "id": "axel",
+      "file": "axel.f32",
+      "engine": "meanvc2",
+      "dim": 256,
+      "sha256": "be09c53c489fd6ee6bfe0cfb8c5b6e6b23459110dd52a2b389343eeb791c7014",
+      "license": "Redistribution in Chelsea Core confirmed by the project owner (owner confirmation 2026-12-19, phase 9; see docs/embeddings.md); no license name is asserted for this asset here.",
+      "source": "Original public Voracle MeanVC2 catalog (fox3000foxy/Voracle voices.json), voices/axel.f32; SHA-256 verified against that catalog."
+    },
+    {
+      "id": "harper",
+      "file": "harper.f32",
+      "engine": "meanvc2",
+      "dim": 256,
+      "sha256": "59ab78fd0bfe2e1f7e93cd569bb426739b9c4ea3c796df6ae856d046fd555ec4",
+      "license": "Redistribution in Chelsea Core confirmed by the project owner (owner confirmation 2026-12-19, phase 9; see docs/embeddings.md); no license name is asserted for this asset here.",
+      "source": "Original public Voracle MeanVC2 catalog (fox3000foxy/Voracle voices.json), voices/harper.f32; SHA-256 verified against that catalog."
+    },
+    {
+      "id": "quinn",
+      "file": "quinn.f32",
+      "engine": "meanvc2",
+      "dim": 256,
+      "sha256": "93f90df4aebaa9390e728a5c51c2d4b89b5cc3c0e954780e4a1f7a7aa75b7050",
+      "license": "Redistribution in Chelsea Core confirmed by the project owner (owner confirmation 2026-12-19, phase 9; see docs/embeddings.md); no license name is asserted for this asset here.",
+      "source": "Original public Voracle MeanVC2 catalog (fox3000foxy/Voracle voices.json), voices/quinn.f32; SHA-256 verified against that catalog."
+    },
+    {
+      "id": "justus",
+      "file": "justus.f32",
+      "engine": "meanvc2",
+      "dim": 256,
+      "sha256": "74a70c9539b2a199339bcb2e0cbc8b9f0547ef46985fe62acfc3ee3ad3f8d466",
+      "license": "Redistribution in Chelsea Core confirmed by the project owner (owner confirmation 2026-12-19, phase 9; see docs/embeddings.md); no license name is asserted for this asset here.",
+      "source": "Original public Voracle MeanVC2 catalog (fox3000foxy/Voracle voices.json), voices/justus.f32; SHA-256 verified against that catalog."
+    },
+    {
+      "id": "solara",
+      "file": "solara.f32",
+      "engine": "meanvc2",
+      "dim": 256,
+      "sha256": "c4cb9f792f600f9176f079e4acad44fce7eba629f29997f2802075c0a9fac3b5",
+      "license": "Redistribution in Chelsea Core confirmed by the project owner (owner confirmation 2026-12-19, phase 9; see docs/embeddings.md); no license name is asserted for this asset here.",
+      "source": "Original public Voracle MeanVC2 catalog (fox3000foxy/Voracle voices.json), voices/solara.f32; SHA-256 verified against that catalog."
+    }
+  ]
+}

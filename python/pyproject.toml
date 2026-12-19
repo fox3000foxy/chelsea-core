@@ -39,4 +39,9 @@ packages = ["chelsea_core"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-chelsea_core = []
+# Phase 8: a platform wheel stages its native libraries under
+# chelsea_core/_native/ (scripts/stage-prebuild.sh --python-native);
+# the pure py3-none-any wheel simply has no _native/ files staged.
+# Phase 9: built-in embeddings (seven allowlisted .f32 + catalog.json;
+# no model weights — see docs/embeddings.md).
+chelsea_core = ["_native/*", "builtins/*.f32", "builtins/catalog.json"]

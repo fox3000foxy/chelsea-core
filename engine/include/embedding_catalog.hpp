@@ -12,8 +12,9 @@
 //     shape (dim,) or (1, dim) (the format numpy.save emits for a
 //     (256,) / (1,256) float32 array).
 // Files are size-capped (kMaxEmbeddingFileBytes) and every value must
-// be finite. Nothing voice-specific ships in this repository: catalog
-// entries reference user-supplied files only (see docs/embeddings.md).
+// be finite. Catalog entries reference user-supplied files only; the
+// seven allowlisted built-in embeddings (phase 9) are catalogued
+// separately in builtin_embeddings.hpp (see docs/embeddings.md).
 //
 // A catalog ENTRY additionally carries metadata validated here:
 //   - id: [a-z0-9][a-z0-9._-]{0,63}, no "..";

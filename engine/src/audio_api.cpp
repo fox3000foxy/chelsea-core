@@ -1,6 +1,7 @@
 #include "chelsea.h"
 #include "chelsea_audio.h"
 #include "audio_pipeline.hpp"
+#include "builtin_embeddings.hpp"
 #include "embedding_catalog.hpp"
 #include "embedding_registry.hpp"
 
@@ -173,6 +174,13 @@ int chelsea_audio_finish(
                 auto a = h->pipeline.process(std::vector<float>(960));
                 h->output.insert(h->output.end(), a.begin(), a.end());
             }
+            // Phase 10: drain pitch/RNNoise tails exactly once (Signalsmith
+            // tail + post-RNNoise remainder frame). At pitch 0 without
+            // adaptive this adds exactly 480 samples to the standard
+            // streaming-finish total (91200 -> 91680); shifted totals are
+            // constant for a given input length. See docs/distribution.md.
+            auto tail = h->pipeline.flush();
+            h->output.insert(h->output.end(), tail.begin(), tail.end());
             h->ended = true;
         }
         *y = h->output.data();
@@ -283,6 +291,16 @@ int chelsea_audio_embedding_register_file(
         entry.sha256 = expected_sha256 ? expected_sha256 : "";
         entry.dim = kSpeakerEmbeddingDim;
         chelsea_abi::register_embedding_file(h->registry, entry, overwrite != 0);
+    });
+}
+
+int chelsea_audio_embedding_register_builtin(
+    chelsea_audio_handle* h, const char* id, int overwrite
+) {
+    return protect_audio([&] {
+        check(h);
+        check(id, "Built-in embedding id must not be null");
+        chelsea_abi::register_builtin_embedding(h->registry, id, overwrite != 0);
     });
 }
 

@@ -99,6 +99,54 @@ public final class ChelseaHostMain {
                 check(ChelseaNative.nativeRemoveEmbedding(h, "from-file") == 0, "remove from-file");
             }
 
+            // Phase 9: built-in embeddings (seven allowlisted ids).
+            {
+                String[][] builtins = {
+                    {"skye", "3542dfa239d636b47fab72588c73f705007eb4b556d9a2ff58b7508440b9e4ad"},
+                    {"sebastien", "6ae6f8c21c9426bf9c407017e7e2345d3789b4e1d67add40dda0522512b0f044"},
+                    {"axel", "be09c53c489fd6ee6bfe0cfb8c5b6e6b23459110dd52a2b389343eeb791c7014"},
+                    {"harper", "59ab78fd0bfe2e1f7e93cd569bb426739b9c4ea3c796df6ae856d046fd555ec4"},
+                    {"quinn", "93f90df4aebaa9390e728a5c51c2d4b89b5cc3c0e954780e4a1f7a7aa75b7050"},
+                    {"justus", "74a70c9539b2a199339bcb2e0cbc8b9f0547ef46985fe62acfc3ee3ad3f8d466"},
+                    {"solara", "c4cb9f792f600f9176f079e4acad44fce7eba629f29997f2802075c0a9fac3b5"},
+                };
+                java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+                for (String[] b : builtins) {
+                    String id = b[0];
+                    float[] values = ChelseaNative.nativeLoadBuiltinEmbedding(id);
+                    check(values != null && values.length == dim, "load builtin " + id);
+                    java.nio.ByteBuffer lb = java.nio.ByteBuffer.allocate(dim * 4)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    for (float v : values) {
+                        check(Float.isFinite(v), "builtin " + id + " finite");
+                        lb.putFloat(v);
+                    }
+                    StringBuilder hex = new StringBuilder(64);
+                    for (byte x : digest.digest(lb.array())) {
+                        hex.append("0123456789abcdef".charAt((x >> 4) & 0xf));
+                        hex.append("0123456789abcdef".charAt(x & 0xf));
+                    }
+                    check(hex.toString().equals(b[1]), "builtin " + id + " sha pin");
+                    check(ChelseaNative.nativeRegisterBuiltinEmbedding(h, id, false) == 0,
+                          "register builtin " + id);
+                    check(ChelseaNative.nativeEmbeddingExists(h, id) == 1, "builtin " + id + " exists");
+                    float[] builtinGot = ChelseaNative.nativeGetEmbedding(h, id);
+                    check(java.util.Arrays.equals(builtinGot, values), "builtin " + id + " get exact");
+                    check(ChelseaNative.nativeSelectEmbedding(h, id) == 0, "select builtin " + id);
+                    float[] y = ChelseaNative.nativeProcess(h, lcgFrame(777));
+                    check(y != null, "process builtin " + id);
+                    for (float v : y) check(Float.isFinite(v), "builtin " + id + " finite output");
+                }
+                check(ChelseaNative.nativeEmbeddingCount(h) == 7, "count 7 builtins");
+                check(ChelseaNative.nativeRegisterBuiltinEmbedding(h, "skye", false) == -4,
+                      "duplicate builtin rejected");
+                check(ChelseaNative.nativeRegisterBuiltinEmbedding(h, "fortune", false) == -3,
+                      "unknown builtin NOT_FOUND");
+                // Restore synthetic target/state for the parity section.
+                check(ChelseaNative.nativeTarget(h, synthetic(dim)) == 0, "restore target");
+                check(ChelseaNative.nativeReset(h) == 0, "restore reset");
+            }
+
             // Configure validation.
             check(ChelseaNative.nativeConfigure(h, 0, 8, 4, 0, true, true, true, 1f, 1f) == -1,
                   "steps=0 rejected");

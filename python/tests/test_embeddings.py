@@ -1,10 +1,12 @@
-"""Embedding catalog/loader tests (phase 7).
+"""Embedding catalog/loader tests (phase 7) + built-in tests (phase 9).
 
-Model-free tests use synthetic fixtures generated in a temp dir plus
-a fake registry handle. Native tests (``register_embedding_file``
-against the real engine) are guarded by ``CHELSEA_TEST_MODELS`` like
-``test_native.py``. No bundled/private assets are read; public CI
-stays synthetic.
+Model-free custom-catalog tests use synthetic fixtures plus a fake
+registry handle. The phase-9 built-in tests read the seven
+allowlisted bundled embeddings (the only real voice assets shipped;
+pins from the original public Voracle catalog). Native tests
+(``register_embedding_file`` / ``register_builtin_embedding``) are
+guarded by ``CHELSEA_TEST_MODELS`` like ``test_native.py``. Private
+assets (Fortune, Beatrice weights) are never read here.
 
 Run model-free::
 
@@ -23,15 +25,32 @@ from array import array
 from pathlib import Path
 
 from chelsea_core import (
+    BUILTIN_EMBEDDING_IDS,
     ChelseaAudio,
     ChelseaError,
+    inspect_builtin_embedding,
     inspect_embedding_file,
+    list_builtin_embeddings,
+    load_builtin_catalog,
+    load_builtin_catalog_async,
+    load_builtin_embedding,
     load_embedding_catalog,
     load_embedding_catalog_async,
     load_embedding_file,
     parse_embedding_catalog,
     synthetic_embedding,
 )
+
+#: Phase-9 built-in pins (original public Voracle catalog voices.json).
+BUILTIN_PINS = {
+    "skye": "3542dfa239d636b47fab72588c73f705007eb4b556d9a2ff58b7508440b9e4ad",
+    "sebastien": "6ae6f8c21c9426bf9c407017e7e2345d3789b4e1d67add40dda0522512b0f044",
+    "axel": "be09c53c489fd6ee6bfe0cfb8c5b6e6b23459110dd52a2b389343eeb791c7014",
+    "harper": "59ab78fd0bfe2e1f7e93cd569bb426739b9c4ea3c796df6ae856d046fd555ec4",
+    "quinn": "93f90df4aebaa9390e728a5c51c2d4b89b5cc3c0e954780e4a1f7a7aa75b7050",
+    "justus": "74a70c9539b2a199339bcb2e0cbc8b9f0547ef46985fe62acfc3ee3ad3f8d466",
+    "solara": "c4cb9f792f600f9176f079e4acad44fce7eba629f29997f2802075c0a9fac3b5",
+}
 from chelsea_core._core import _prebuild_candidate
 
 MODELS = os.environ.get("CHELSEA_TEST_MODELS")
@@ -186,6 +205,119 @@ class TestCatalogLoad(unittest.TestCase):
             summary = asyncio.run(load_embedding_catalog_async(fake, catalog))
             self.assertEqual([s.id for s in summary], ["synthetic"])
             self.assertIn("synthetic", fake.registered)
+
+
+class TestBuiltins(unittest.TestCase):
+    def test_list_exactly_seven_pinned_in_catalog_order(self) -> None:
+        infos = list_builtin_embeddings()
+        self.assertEqual([i.id for i in infos], list(BUILTIN_EMBEDDING_IDS))
+        self.assertEqual(list(BUILTIN_PINS), list(BUILTIN_EMBEDDING_IDS))
+        for info in infos:
+            self.assertEqual(info.file, f"{info.id}.f32", info.id)
+            self.assertEqual(info.engine, "meanvc2", info.id)
+            self.assertEqual((info.dim, info.bytes), (256, 1024), info.id)
+            self.assertEqual(info.sha256, BUILTIN_PINS[info.id], info.id)
+            self.assertIn("owner", info.license or "", info.id)
+            self.assertIn("Voracle", info.source or "", info.id)
+
+    def test_load_and_inspect_hash_to_pins_and_are_finite(self) -> None:
+        import math
+
+        for emb_id, pin in BUILTIN_PINS.items():
+            info = inspect_builtin_embedding(emb_id)
+            self.assertEqual((info.id, info.dim, info.bytes, info.sha256),
+                             (emb_id, 256, 1024, pin), emb_id)
+            loaded = load_builtin_embedding(emb_id)
+            self.assertEqual(len(loaded.values), 256, emb_id)
+            self.assertTrue(all(math.isfinite(v) for v in loaded.values), emb_id)
+            digest = hashlib.sha256(loaded.values.tobytes()).hexdigest()
+            self.assertEqual(digest, pin, emb_id)
+
+    def test_unknown_and_excluded_ids_rejected(self) -> None:
+        for bad in ("fortune", "flamingo", "beatrice", "jessica"):
+            with self.assertRaises(ChelseaError) as cm:
+                load_builtin_embedding(bad)
+            self.assertEqual(cm.exception.code, -3, bad)
+        with self.assertRaises(ChelseaError) as cm:
+            load_builtin_embedding("")
+        self.assertEqual(cm.exception.code, -1)
+
+    def test_load_builtin_catalog_registers_all_via_fake_handle(self) -> None:
+        fake = FakeHandle()
+        summary = load_builtin_catalog(fake)
+        self.assertEqual([s.id for s in summary], list(BUILTIN_EMBEDDING_IDS))
+        for emb_id in BUILTIN_EMBEDDING_IDS:
+            assert_exact_equal(
+                fake.registered[emb_id], load_builtin_embedding(emb_id).values,
+                f"builtin {emb_id}")
+        fake2 = FakeHandle()
+        load_builtin_catalog(fake2)
+        with self.assertRaises(ChelseaError) as cm:
+            load_builtin_catalog(fake2)
+        self.assertEqual(cm.exception.code, -4)
+
+    def test_load_builtin_catalog_async_with_fake_handle(self) -> None:
+        import asyncio
+
+        fake = FakeHandle()
+        summary = asyncio.run(load_builtin_catalog_async(fake))
+        self.assertEqual([s.id for s in summary], list(BUILTIN_EMBEDDING_IDS))
+        self.assertEqual(len(fake.registered), 7)
+
+
+@unittest.skipIf(SKIP, SKIP_REASON)
+class TestNativeBuiltins(unittest.TestCase):
+    def test_register_get_select_process_each_of_seven(self) -> None:
+        import math
+
+        eng = ChelseaAudio(MODELS, synthetic_embedding())
+        try:
+            for emb_id in BUILTIN_EMBEDDING_IDS:
+                eng.register_builtin_embedding(emb_id)
+                self.assertTrue(eng.embedding_exists(emb_id), emb_id)
+                assert_exact_equal(
+                    eng.get_embedding(emb_id),
+                    load_builtin_embedding(emb_id).values,
+                    f"native builtin {emb_id}")
+                eng.select_embedding(emb_id)
+                out = eng.process([0.0] * 960)
+                self.assertTrue(
+                    all(math.isfinite(v) for v in out),
+                    f"{emb_id}: finite output")
+            self.assertEqual(eng.embedding_count(), 7)
+            with self.assertRaises(ChelseaError) as cm:
+                eng.register_builtin_embedding("skye")
+            self.assertEqual(cm.exception.code, -4)
+            with self.assertRaises(ChelseaError) as cm:
+                eng.register_builtin_embedding("fortune")
+            self.assertEqual(cm.exception.code, -3)
+            self.assertFalse(eng.embedding_exists("fortune"))
+        finally:
+            eng.close()
+
+    def test_load_builtin_catalog_native_and_async_handle(self) -> None:
+        import asyncio
+        from chelsea_core import AsyncChelseaHandle
+
+        eng = ChelseaAudio(MODELS, synthetic_embedding())
+        try:
+            summary = load_builtin_catalog(eng)
+            self.assertEqual([s.id for s in summary], list(BUILTIN_EMBEDDING_IDS))
+            self.assertEqual(eng.embedding_count(), 7)
+        finally:
+            eng.close()
+
+        async def run_async() -> None:
+            async_eng = AsyncChelseaHandle(
+                ChelseaAudio(MODELS, synthetic_embedding()))
+            try:
+                await async_eng.register_builtin_embedding("skye")
+                summary = await load_builtin_catalog_async(async_eng, overwrite=True)
+                self.assertEqual([s.id for s in summary], list(BUILTIN_EMBEDDING_IDS))
+            finally:
+                await async_eng.close()
+
+        asyncio.run(run_async())
 
 
 @unittest.skipIf(SKIP, SKIP_REASON)

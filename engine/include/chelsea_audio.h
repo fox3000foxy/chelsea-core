@@ -77,6 +77,11 @@ int chelsea_audio_embedding_select(chelsea_audio_handle* h, const char* name);
  * chelsea_audio_embedding_register. */
 int chelsea_audio_embedding_register_file(chelsea_audio_handle* h, const char* name, const char* path, const char* expected_sha256, int overwrite);
 
+/* Register a built-in embedding (see chelsea.h "Built-in embedding
+ * catalog"; seven allowlisted ids) under its own id. Unknown ids
+ * fail with CHELSEA_ERR_NOT_FOUND without mutating the registry. */
+int chelsea_audio_embedding_register_builtin(chelsea_audio_handle* h, const char* id, int overwrite);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,19 +1,28 @@
 name: Publish Package
 
-# Chelsea publication is GATED until the license audit in ROADMAP.md is
-# resolved (Rubber Band GPL linkage + model-weight rights). This workflow
-# intentionally does nothing on tag pushes: it always fails closed with
-# instructions. When — and only when — the audit is resolved, remove the
-# gate check below and re-enable `npm publish`. See LICENSE-MIT for the
-# template-derived files and CREDITS.md for Chelsea provenance.
+# Chelsea code is MIT, Copyright (c) 2026 fox3000foxy (owner-confirmed
+# 2026-12-19, see LICENSE); model weights keep their own licenses and
+# ship as GitHub release assets on tag `models-v1` (see
+# docs/release-models.md). The npm tarball carries no ONNX weights, so
+# it publishes directly (the 220 MB bundled tarball hit HTTP 413).
+#
+# This workflow is MANUAL ONLY (workflow_dispatch with an explicit
+# confirmation input): pushing a v* tag never publishes by itself.
+# Prerequisites before dispatch:
+#   1. the `models-v1` GitHub release exists with all five pinned
+#      assets (verified by the pre-publish check below);
+#   2. npm trusted publishing (OIDC) configured for this repository
+#      on the npm account, or NPM_TOKEN set as a repository secret.
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type publish to publish chelsea-core from this commit"
+        required: true
+        type: string
 
 permissions:
-  id-token: write  # Required for OIDC
+  id-token: write  # Required for OIDC trusted publishing
   contents: read
 
 jobs:
@@ -22,9 +31,41 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Publication gate (license audit unresolved)
+      - name: Require explicit confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
         run: |
-          echo "::error::chelsea-core publication is gated until the license audit is resolved."
-          echo "See ROADMAP.md (dependency licensing audit) and CREDITS.md."
-          echo "No automatic publication happens from this workflow."
-          exit 1
+          if [ "$CONFIRM" != "publish" ]; then
+            echo "::error::Refusing to publish without confirmation."
+            echo "Re-run with the 'confirm' input set to: publish"
+            exit 1
+          fi
+
+      - name: Verify license + platform gate
+        run: |
+          node -e "const p=require('./package.json'); if(p.license!=='MIT') throw new Error('license must be MIT'); if(JSON.stringify(p.os)!=='[\"linux\"]'||JSON.stringify(p.cpu)!=='[\"x64\"]'||JSON.stringify(p.libc)!=='[\"glibc\"]') throw new Error('platform metadata must be linux/x64/glibc');"
+          node scripts/prepack-audit.cjs --check-only
+
+      - name: Verify models-v1 release assets exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          assets="$(gh api "repos/${{ github.repository }}/releases/tags/models-v1" --jq '.assets[].name' | sort)"
+          echo "models-v1 assets:"; echo "$assets"
+          for f in fbank.onnx asr.onnx gtm.onnx dit.onnx freev.onnx; do
+            echo "$assets" | grep -qx "$f" || { echo "::error::models-v1 is missing asset $f — create the release first (docs/release-models.md)"; exit 1; }
+          done
+
+      - name: Setup Node.js (OIDC trusted publishing)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Update npm (OIDC support)
+        run: npm install -g npm@latest
+
+      - name: Publish to npm
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -21,15 +21,19 @@ DSP/ONNX work. This package is the Python equivalent of the Node
 - Optional embedding catalog (phase 7): :func:`parse_embedding_catalog`,
   :func:`load_embedding_file`, :func:`inspect_embedding_file`,
   :func:`load_embedding_catalog` (+ async variant) over user-supplied
-  ``.f32``/``.npy`` files; no voice assets are bundled. See
-  ``docs/embeddings.md``.
+  ``.f32``/``.npy`` files.
+- Built-in embeddings (phase 9): :func:`list_builtin_embeddings`,
+  :func:`load_builtin_embedding`, :func:`inspect_builtin_embedding`,
+  :func:`load_builtin_catalog` (+ async variant) — the seven
+  allowlisted MeanVC2 voices shipped with the package (see
+  ``docs/embeddings.md`` "Built-in catalog").
 
 All errors are :class:`ChelseaError` with a numeric ``code``
 mirroring ``CHELSEA_ERR_*`` and an ``error_name`` label. No
 third-party dependencies; ``libchelsea`` is loaded via
 ``$CHELSEA_LIB``, the staged Linux prebuild in this repo, or the
-loader search path. No model weights or voice embeddings are
-bundled; use :func:`synthetic_embedding` only for tests/examples.
+loader search path. No model weights are bundled; use
+:func:`synthetic_embedding` only for tests/examples.
 
 Example
 -------
@@ -64,12 +68,20 @@ from .async_adapter import (
     convert_wav_async,
 )
 from .embeddings import (
+    BUILTIN_EMBEDDING_IDS,
+    BuiltinEmbeddingInfo,
     EmbeddingCatalog,
     EmbeddingCatalogEntry,
     EmbeddingFileInfo,
+    LoadedBuiltinEmbedding,
     LoadedEmbedding,
     RegisteredEmbeddingSummary,
+    inspect_builtin_embedding,
     inspect_embedding_file,
+    list_builtin_embeddings,
+    load_builtin_catalog,
+    load_builtin_catalog_async,
+    load_builtin_embedding,
     load_embedding_catalog,
     load_embedding_catalog_async,
     load_embedding_file,
@@ -153,4 +165,12 @@ __all__ = [
     "inspect_embedding_file",
     "load_embedding_catalog",
     "load_embedding_catalog_async",
+    "BUILTIN_EMBEDDING_IDS",
+    "BuiltinEmbeddingInfo",
+    "LoadedBuiltinEmbedding",
+    "list_builtin_embeddings",
+    "inspect_builtin_embedding",
+    "load_builtin_embedding",
+    "load_builtin_catalog",
+    "load_builtin_catalog_async",
 ]

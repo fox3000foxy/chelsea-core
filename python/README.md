@@ -52,12 +52,17 @@ with ChelseaAudio("/path/to/models", synthetic_embedding()) as eng:
 PY
 ```
 
-`libchelsea` is located via `$CHELSEA_LIB`, then the staged Linux
-prebuild at `prebuilds/linux-x64-glibc/libchelsea.so.2` (relative to
-the source tree), then the loader search path. `synthetic_embedding()`
-is a deterministic test embedding (dim 0 = 1), never a real voice —
-verification in this repo is synthetic-labelled only (no authorized
-Chelsea-native Skye fixture is available; see `../ROADMAP.md`).
+`libchelsea` is located via `$CHELSEA_LIB`, then the bundled
+`chelsea_core/_native/` directory (platform wheels, phase 8), then the
+staged prebuild matching this host platform at
+`prebuilds/<platform>-<arch>[-glibc]/` (relative to the source tree;
+e.g. `prebuilds/linux-x64-glibc/libchelsea.so.2`,
+`prebuilds/darwin-arm64/libchelsea.dylib`, `prebuilds/win32-x64/chelsea.dll`),
+then the loader search path. See `../docs/distribution.md`. `synthetic_embedding()`
+is a deterministic test embedding (dim 0 = 1), never a real voice.
+Real-voice verification uses the seven built-ins
+(`load_builtin_embedding()` / `register_builtin_embedding()`; see
+`../docs/embeddings.md`).
 
 Streaming example:
 
@@ -84,7 +89,7 @@ CHELSEA_LIB="$PWD/prebuilds/linux-x64-glibc/libchelsea.so.2" \
 CHELSEA_TEST_MODELS=/path/to/models \
     PYTHONPATH=python timeout 300 python3 -m unittest discover -s python/tests -v
 CHELSEA_LIB="$PWD/prebuilds/linux-x64-glibc/libchelsea.so.2" \
-    timeout 120 python3 engine/tests/test_parity.py /path/to/models   # PASS 91200
+    timeout 120 python3 engine/tests/test_parity.py /path/to/models   # PASS 91680 (91200 + 480 flush frame, phase 10)
 ```
 
 ## Benchmark
@@ -111,9 +116,20 @@ path — build isolation would need network to fetch the backend):
 PYTHONPATH="$TMPDIR/chelsea-py-inst" python3 -c "import chelsea_core; print(chelsea_core.__file__)"
 ```
 
-The wheel (`chelsea_core-0.1.0-py3-none-any.whl`, ~30 KiB) contains
-only the five `chelsea_core` modules plus dist-info — no weights,
-embeddings, native libraries, or license claim. An sdist can be
+The wheel (`chelsea_core-0.1.0-py3-none-any.whl`) contains the
+`chelsea_core` modules, the seven phase-9 built-in embeddings
+(`builtins/*.f32` + `catalog.json`; owner-confirmed redistribution,
+see `../docs/embeddings.md`), plus dist-info — no model weights,
+native libraries (pure wheel), or license claim.
+
+Platform wheels (phase 8): after staging native libraries with
+`scripts/stage-prebuild.sh --python-native python/chelsea_core/_native`
+(package-data `_native/*` in `pyproject.toml`), building with
+`CHELSEA_WHEEL_PLAT_NAME=linux_x86_64` (see `setup.py`) produces a
+`py3-none-linux_x86_64` wheel bundling the staged companions; the
+loader finds them in `_native/` (verified locally 2026-12-19: clean-target
+install + inference, ABI `0x00010100`). The pure wheel remains the
+default when nothing is staged. Still local-only, still gated. An sdist can be
 built the same way (`python3 -c "from setuptools import setup;
 setup()" sdist` in `python/`); it additionally carries `tests/`,
 `examples/`, and `scripts/` (see `MANIFEST.in`). Nothing is uploaded

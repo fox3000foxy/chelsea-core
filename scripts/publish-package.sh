@@ -3,9 +3,10 @@
 # (MIT License, Copyright (c) 2026 itsrealfortune — see LICENSE-MIT).
 #
 # Chelsea additions over the template:
-#   * publication is gated: by default this script refuses to run until
-#     Chelsea's license audit is resolved (see ROADMAP.md) and the gate
-#     is explicitly lifted with CHELSEA_PUBLISH_GATE=acknowledged;
+#   * publication requires a deliberate acknowledgement
+#     (CHELSEA_PUBLISH_GATE=acknowledged) even though the license
+#     audit is now resolved — publishing is a human-reviewed action,
+#     never a side effect of pushing code (see docs/release-models.md);
 #   * an existing tag/release is refused, never deleted and republished.
 set -euo pipefail
 
@@ -14,14 +15,17 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 1
 fi
 
-# Publication gate: Chelsea has no selected project license yet (Rubber
-# Band GPL linkage and model-weight rights are unresolved — see the
-# dependency audit in ROADMAP.md). Do not publish until that audit is
-# resolved and the gate is deliberately acknowledged.
+# Publication gate (deliberate-action acknowledgement): the owner has
+# confirmed MIT, Copyright (c) 2026 fox3000foxy, for Chelsea's own code
+# (LICENSE) and approved the five pinned models-v1 assets (Record17
+# +7). rights are resolved (models/LICENSES.md, THIRD_PARTY_NOTICES.md).
+# This script still refuses to run without an explicit acknowledgement
+# so publication always follows a human review of the exact files.
 if [[ "${CHELSEA_PUBLISH_GATE:-}" != "acknowledged" ]]; then
-  echo "Error: npm publication is gated until Chelsea's license audit is resolved."
-  echo "See ROADMAP.md (dependency licensing audit) and CREDITS.md."
-  echo "When — and only when — the audit is resolved, lift the gate explicitly:"
+  echo "Error: npm publication requires a deliberate acknowledgement."
+  echo "License: MIT Copyright (c) 2026 fox3000foxy (LICENSE) — confirmed."
+  echo "Before publishing: create the models-v1 GitHub release assets and"
+  echo "verify them (docs/release-models.md), run the pack audit, then:"
   echo "  CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package"
   exit 1
 fi

@@ -73,8 +73,9 @@ jobs:
       - name: Run lint
         run: bun run lint
 
-  # Model-free checks: the loading test runs without model weights, but
-  # the lifecycle/errors/concurrent/parity tests need CHELSEA_TEST_MODELS.
+  # Model-free checks: loading + model-download (loopback fixture)
+  # tests run without model weights or network, but the
+  # lifecycle/errors/concurrent/parity tests need CHELSEA_TEST_MODELS.
   # Those are reported as SKIPPED here — never counted as passed. The
   # `native` job below builds the engine and runs them for real.
   tests:
@@ -101,7 +102,7 @@ jobs:
           node-version: '22'
 
       - name: Run model-free tests
-        run: node --test test/loading.test.cjs
+        run: node --test test/loading.test.cjs test/model-download.test.cjs
 
   # Reproducible native build: builds libchelsea + the Node addon from
   # source on a disk temp dir (at most 2 jobs) and runs the model-backed
@@ -125,26 +126,39 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake g++ librubberband-dev
+            cmake g++
 
-      - name: Prepare local dependencies (bun install)
-        run: bun install --frozen-lockfile
+      # engine/deps/ is gitignored (local symlinks); fetch the pinned
+      # trees instead (ORT 1.32.0 linux-x64, pocketfft, rnnoise+model,
+      # signalsmith-stretch/linear).
+      - name: Fetch pinned native dependencies
+        run: |
+          bash scripts/fetch-deps.sh --tag linux-x64-glibc --dest "$RUNNER_TEMP/chelsea-deps"
 
       - name: Build native engine and Node addon
         run: |
           export TMPDIR="$RUNNER_TEMP"
+          NODE_ROOT="$(dirname "$(dirname "$(command -v node)")")"
           cmake -S engine -B "$TMPDIR/chelsea-build" \
             -DCMAKE_BUILD_TYPE=Release \
+            -DORT_ROOT="$RUNNER_TEMP/chelsea-deps/ort132" \
+            -DRNNOISE_ROOT="$RUNNER_TEMP/chelsea-deps/rnnoise" \
+            -DPOCKETFFT_ROOT="$RUNNER_TEMP/chelsea-deps/pocketfft" \
+            -DSIGNALSMITH_STRETCH_ROOT="$RUNNER_TEMP/chelsea-deps/signalsmith-stretch" \
+            -DSIGNALSMITH_LINEAR_ROOT="$RUNNER_TEMP/chelsea-deps/signalsmith-linear" \
+            -DCHELSEA_RNNOISE_FROM_SOURCE=ON \
+            -DNODE_ROOT="$NODE_ROOT" \
             -DCHELSEA_BUILD_NODE=ON \
             -DCHELSEA_BUILD_JNI=OFF \
             -DCHELSEA_BUILD_CLI=OFF
-          cmake --build "$TMPDIR/chelsea-build" -j2 --target chelsea_node test_registry test_istft_synthetic test_audio_dsp
+          cmake --build "$TMPDIR/chelsea-build" -j2 --target chelsea_node test_registry test_istft_synthetic test_audio_dsp test_embedding_catalog
 
       - name: Run model-free native tests
         run: |
           export TMPDIR="$RUNNER_TEMP"
           "$TMPDIR/chelsea-build/test_istft_synthetic"
           "$TMPDIR/chelsea-build/test_audio_dsp"
+          "$TMPDIR/chelsea-build/test_embedding_catalog"
 
       - name: Run model-backed Node tests
         env:

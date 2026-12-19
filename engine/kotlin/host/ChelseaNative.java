@@ -39,6 +39,9 @@ public final class ChelseaNative {
         long handle, String name, String path, String sha256, boolean overwrite);
     public static native float[] nativeLoadEmbeddingFile(String path);
     public static native String[] nativeInspectEmbeddingFile(String path);
+    public static native int nativeRegisterBuiltinEmbedding(
+        long handle, String id, boolean overwrite);
+    public static native float[] nativeLoadBuiltinEmbedding(String id);
 
     private ChelseaNative() {}
 }

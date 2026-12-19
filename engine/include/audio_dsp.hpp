@@ -30,5 +30,10 @@ public:
  void reset(){if(nr_reset(handle.get()))throw std::runtime_error("RNNoise reset failed");pending.clear();}
  void strength(float v){nr_set_strength(handle.get(),v);}
  std::vector<float> process(const std::vector<float>& x){pending.insert(pending.end(),x.begin(),x.end());size_t n=pending.size()/480*480;std::vector<float> y(n);if(n&&nr_process(handle.get(),pending.data(),y.data(),int(n)))throw std::runtime_error("RNNoise process failed");pending.erase(pending.begin(),pending.begin()+n);return y;}
+ size_t pending_count() const { return pending.size(); }
+ // End-of-stream: zero-pad the <480 remainder to a full frame and emit it.
+ // (Validated phase9-integration behavior; at pitch 0 the streaming-finish
+ // total grows by exactly one 480-sample frame — see docs/distribution.md.)
+ std::vector<float> flush(){if(pending.empty())return {};size_t pad=(480-pending.size()%480)%480;pending.insert(pending.end(),pad,0.f);std::vector<float> y(pending.size());if(nr_process(handle.get(),pending.data(),y.data(),int(y.size())))throw std::runtime_error("RNNoise flush failed");pending.clear();return y;}
 };
 }

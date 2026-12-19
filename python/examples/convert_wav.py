@@ -1,11 +1,13 @@
-"""Example: convert a WAV file to a user-supplied target voice.
+"""Example: convert a WAV file to a target voice.
 
-Python equivalent of ``examples/convert-wav-to-skye.cjs``. Everything
-voice-specific is supplied by YOU -- nothing is bundled:
+Python equivalent of ``examples/convert-wav-to-skye.cjs``:
 
   --models DIR       Chelsea model sessions directory (fbank/asr/gtm/
                      dit/vocos/... .onnx files you have rights to use)
-  --embedding FILE   Your legitimate target embedding: a .npy file
+  --builtin ID       One of the seven bundled built-in embeddings
+                     (phase 9: skye, sebastien, axel, harper, quinn,
+                     justus, solara -- see docs/embeddings.md).
+  --embedding FILE   Or a user-supplied embedding: a .npy file
                      (float32, shape (256,)) or a raw little-endian
                      float32 file of exactly 256 values. A private or
                      unreviewed Flamingo/Fortune pack must never be
@@ -16,16 +18,17 @@ voice-specific is supplied by YOU -- nothing is bundled:
                      public-corpus sample such as LibriSpeech, CC BY 4.0)
   --out FILE.wav     Destination WAV (48 kHz mono, pcm16 by default)
 
-If --embedding is omitted, the example falls back to the deterministic
-SYNTHETIC test embedding and labels the run loudly: the output is a
-mechanics test, NOT a real target voice. (Phase 7 located a
-legitimate LOCAL MeanVC2 Skye fixture -- the public Voracle v1.0.1
-APK extraction, hash-pinned in the public catalogs; see
-docs/embeddings.md "Provenance". It is used for local listening
-checks only and is NOT bundled: supply your own authorized copy
-here. Note the unrelated Beatrice "skye" voice (a speaker index in
-the Beatrice/Flamingo pack) is a different embedding space and must
-never be passed off as this MeanVC2 embedding.)
+If neither --builtin nor --embedding is given, the example falls
+back to the deterministic SYNTHETIC test embedding and labels the
+run loudly: the output is a mechanics test, NOT a real target
+voice. (Phase 7 located a legitimate LOCAL MeanVC2 Skye fixture --
+the public Voracle v1.0.1 APK extraction, hash-pinned in the public
+catalogs; phase 9 ships that same pinned set as built-ins with
+owner-confirmed redistribution permission -- see
+docs/embeddings.md. Note the unrelated Beatrice "skye" voice (a
+speaker index in the Beatrice/Flamingo pack) is a different
+embedding space and must never be passed off as this MeanVC2
+embedding.)
 
 Usage:
     python3 examples/convert_wav.py \
@@ -52,7 +55,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from chelsea_core import ChelseaAudio, convert_wav, synthetic_embedding  # noqa: E402
+from chelsea_core import ChelseaAudio, convert_wav, load_builtin_embedding, synthetic_embedding  # noqa: E402
 
 
 def load_embedding_file(path: Path) -> array:
@@ -110,21 +113,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--models", required=True, help="Chelsea models directory")
     parser.add_argument("--input", required=True, help="source WAV file")
     parser.add_argument("--out", required=True, help="destination WAV file")
+    parser.add_argument("--builtin", default=None, help="built-in embedding id (skye|sebastien|axel|harper|quinn|justus|solara)")
     parser.add_argument("--embedding", default=None, help="user-authorized .npy/raw-f32le embedding")
     parser.add_argument("--format", choices=("pcm16", "float32"), default="pcm16", help="output WAV format")
     parser.add_argument("--drop-finish-tail", action="store_true", help="skip the engine finish() tail")
     args = parser.parse_args(argv)
+    if args.builtin and args.embedding:
+        parser.error("pass only one of --builtin or --embedding")
 
-    synthetic = args.embedding is None
-    if synthetic:
-        target = synthetic_embedding()
-        print(
-            "WARNING: no --embedding supplied -- using the SYNTHETIC TEST "
-            "embedding. This output is a mechanics test, NOT a real target voice."
-        )
-    else:
+    label = "USER TARGET"
+    if args.builtin:
+        builtin = load_builtin_embedding(args.builtin)
+        target = builtin.values
+        label = f"BUILTIN {builtin.id.upper()}"
+        print(f"embedding: built-in {builtin.id} ({len(target)} values, sha256 {builtin.sha256[:12]}...)")
+        synthetic = False
+    elif args.embedding is not None:
         target = load_embedding_file(Path(args.embedding))
         print(f"embedding: {Path(args.embedding).resolve()} ({len(target)} values, user-supplied)")
+        synthetic = False
+    else:
+        synthetic = True
+        label = "SYNTHETIC TEST"
+        target = synthetic_embedding()
+        print(
+            "WARNING: no --builtin/--embedding supplied -- using the SYNTHETIC TEST "
+            "embedding. This output is a mechanics test, NOT a real target voice."
+        )
 
     # ChelseaAudio validates the target dimension/finiteness (INVALID_ARGUMENT).
     eng = ChelseaAudio(args.models, target)
@@ -142,7 +157,6 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.out).write_bytes(result.wav)
         write_ms = (time.perf_counter() - t1) * 1000.0
         stats, timings = result.stats, result.timings
-        label = "SYNTHETIC TEST" if synthetic else "USER TARGET"
         print(
             f"{label} conversion: {stats.input_frames} frames @ {stats.input_sample_rate} Hz "
             f"({stats.input_channels} ch) -> {stats.output_seconds:.2f} s out "

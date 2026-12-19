@@ -51,7 +51,7 @@ extern "C" {
 
 /* ABI version. */
 #define CHELSEA_ABI_VERSION_MAJOR 1
-#define CHELSEA_ABI_VERSION_MINOR 1
+#define CHELSEA_ABI_VERSION_MINOR 2
 #define CHELSEA_ABI_VERSION_PATCH 0
 
 /* Error codes returned by int-returning chelsea_* functions. */
@@ -204,13 +204,69 @@ int chelsea_embedding_select(
 );
 
 /*
+ * ---------------- Built-in embedding catalog (ABI 1.2) ----------------
+ * Seven allowlisted MeanVC2 embeddings ship built into the library
+ * (skye, sebastien, axel, harper, quinn, justus, solara — the voices
+ * pinned by the original public Voracle catalog, each 256 finite
+ * float32 values / 1024 raw bytes). Handle-independent accessors:
+ * count/id/info/load below. Unknown ids fail with
+ * CHELSEA_ERR_NOT_FOUND. See docs/embeddings.md "Built-in catalog"
+ * for provenance and the owner-confirmed redistribution permission.
+ */
+
+/* Number of built-in embeddings (7). */
+size_t chelsea_builtin_embedding_count(void);
+
+/* Built-in id by catalog-order index, using the same two-call
+ * convention as chelsea_embedding_list. Out-of-range index fails
+ * with CHELSEA_ERR_INVALID_ARGUMENT. */
+int chelsea_builtin_embedding_id(
+    size_t index,
+    char* buffer,
+    size_t buffer_size,
+    size_t* required_size
+);
+
+/* Built-in facts by id. sha256_out (if non-NULL) needs capacity
+ * >= 65 and receives the lowercase hex SHA-256 of the raw .f32
+ * bytes plus NUL. dim_out / bytes_out are optional out-parameters. */
+int chelsea_builtin_embedding_info(
+    const char* id,
+    char* sha256_out,
+    size_t sha256_capacity,
+    size_t* dim_out,
+    size_t* bytes_out
+);
+
+/* Load a built-in embedding by id (same two-call convention as
+ * chelsea_embedding_load_file: NULL values_out probes, *dim_required
+ * always receives chelsea_embedding_dim()). */
+int chelsea_builtin_embedding_load(
+    const char* id,
+    float* values_out,
+    size_t dim_out,
+    size_t* dim_required
+);
+
+/* Register a built-in embedding under its own id in this handle.
+ * Same duplicate/overwrite rules as chelsea_embedding_register;
+ * unknown ids fail with CHELSEA_ERR_NOT_FOUND without mutating the
+ * registry. */
+int chelsea_embedding_register_builtin(
+    chelsea_handle* handle,
+    const char* id,
+    int overwrite
+);
+
+/*
  * ---------------- Optional embedding files / catalog ----------------
  * Load a user-supplied embedding FILE (raw little-endian float32
  * ".f32" of exactly chelsea_embedding_dim()*4 bytes, or ".npy" v1/v2
  * with descr '<f4', fortran_order False, shape (dim,) or (1, dim)).
- * Files are size-capped at 1 MiB and must be fully finite. No voice
- * assets are bundled by Chelsea; see docs/embeddings.md for the
- * catalog manifest format and rights rules. Handle-independent.
+ * Files are size-capped at 1 MiB and must be fully finite. Custom
+ * catalogs reference user-supplied files only; the seven built-ins
+ * above are the only bundled voice assets. See docs/embeddings.md
+ * for the catalog manifest format and rights rules. Handle-independent.
  */
 
 /* Load + validate `path` into values_out. Two-call convention: when

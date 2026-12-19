@@ -61,6 +61,12 @@ object ChelseaNative {
     @JvmStatic external fun nativeLoadEmbeddingFile(path: String): FloatArray
     /** @return [sha256, dim, bytes] as strings. */
     @JvmStatic external fun nativeInspectEmbeddingFile(path: String): Array<String>?
+
+    // Built-in embeddings (phase 9; embedded in libchelsea).
+    @JvmStatic external fun nativeRegisterBuiltinEmbedding(
+        handle: Long, id: String, overwrite: Boolean,
+    ): Int
+    @JvmStatic external fun nativeLoadBuiltinEmbedding(id: String): FloatArray
 }
 
 /** Numeric codes mirroring `CHELSEA_ERR_*` in chelsea.h. */
@@ -225,7 +231,7 @@ class ChelseaAudio(models: String, target: FloatArray) : AutoCloseable {
      * disk and register it under [name]. The native core validates
      * dimension, finiteness, and the optional [sha256] pin (64
      * lowercase hex). [name] must be a catalog-style id. See
-     * `docs/embeddings.md`; no voice assets are bundled.
+     * `docs/embeddings.md` (the seven built-ins are separate).
      */
     fun registerEmbeddingFile(
         name: String,
@@ -235,6 +241,18 @@ class ChelseaAudio(models: String, target: FloatArray) : AutoCloseable {
     ) {
         ensureOpen()
         check(ChelseaNative.nativeRegisterEmbeddingFile(handle, name, path, sha256, overwrite))
+    }
+
+    /**
+     * Register a built-in embedding under its own id (phase 9; seven
+     * allowlisted ids — see [BUILTIN_EMBEDDINGS]). The native core
+     * validates the embedded copy (dimension/finiteness/SHA-256 pin).
+     * Unknown ids throw [ChelseaError.NOT_FOUND] without mutating the
+     * registry. See `docs/embeddings.md`.
+     */
+    fun registerBuiltinEmbedding(id: String, overwrite: Boolean = false) {
+        ensureOpen()
+        check(ChelseaNative.nativeRegisterBuiltinEmbedding(handle, id, overwrite))
     }
 }
 

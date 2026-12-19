@@ -5,10 +5,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Host-JVM pure catalog test (phase 7): exercises the Kotlin
+ * Host-JVM pure catalog test (phase 7) + built-in manifest test
+ * (phase 9): exercises the Kotlin
  * [loadEmbeddingFile]/[inspectEmbeddingFile]/[validateCatalogEntry]
- * helpers against synthetic files generated in a temp directory.
- * No native library and no models are required.
+ * helpers against synthetic files generated in a temp directory,
+ * and the pure [BUILTIN_EMBEDDINGS] manifest data. No native
+ * library and no models are required.
  *
  * Usage: EmbeddingCatalogHostTestKt <workdir>
  */
@@ -72,6 +74,27 @@ fun main(args: Array<String>) {
         e.error == ChelseaError.INVALID_ARGUMENT
     }
     check(nanRejected, "NaN file rejected")
+
+    // Phase 9: built-in manifest (pure data; values need the native lib).
+    val pins = mapOf(
+        "skye" to "3542dfa239d636b47fab72588c73f705007eb4b556d9a2ff58b7508440b9e4ad",
+        "sebastien" to "6ae6f8c21c9426bf9c407017e7e2345d3789b4e1d67add40dda0522512b0f044",
+        "axel" to "be09c53c489fd6ee6bfe0cfb8c5b6e6b23459110dd52a2b389343eeb791c7014",
+        "harper" to "59ab78fd0bfe2e1f7e93cd569bb426739b9c4ea3c796df6ae856d046fd555ec4",
+        "quinn" to "93f90df4aebaa9390e728a5c51c2d4b89b5cc3c0e954780e4a1f7a7aa75b7050",
+        "justus" to "74a70c9539b2a199339bcb2e0cbc8b9f0547ef46985fe62acfc3ee3ad3f8d466",
+        "solara" to "c4cb9f792f600f9176f079e4acad44fce7eba629f29997f2802075c0a9fac3b5",
+    )
+    check(BUILTIN_EMBEDDINGS.size == 7, "seven built-ins")
+    check(BUILTIN_EMBEDDING_IDS == pins.keys.toList(), "builtin ids/order")
+    for (builtin in BUILTIN_EMBEDDINGS) {
+        check(builtin.file == "${builtin.id}.f32", "builtin ${builtin.id} file")
+        check(builtin.dim == 256 && builtin.bytes == 1024, "builtin ${builtin.id} dim/bytes")
+        check(builtin.sha256 == pins[builtin.id], "builtin ${builtin.id} sha pin")
+        check(builtinEmbedding(builtin.id) == builtin, "builtin ${builtin.id} lookup")
+    }
+    check(builtinEmbedding("fortune") == null, "excluded id absent")
+    check(builtinEmbedding("jessica") == null, "non-catalog id absent")
 
     println("EmbeddingCatalogHostTest PASS")
 }

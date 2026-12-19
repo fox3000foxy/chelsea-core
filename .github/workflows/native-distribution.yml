@@ -1,0 +1,229 @@
+name: Native distribution (phase 8)
+
+# Builds pinned native trees per platform, audits artifacts, and uploads
+# them with SHA256SUMS. NOTHING is published from this workflow:
+# publication is a deliberate manual step (publish.yml, MIT confirmed —
+# see LICENSE and docs/release-models.md). Pitch shifting is Signalsmith
+# (MIT, phase 10) — header-only, fetched pinned by scripts/fetch-deps.sh;
+# no system pitch package needed.
+#
+# Status honesty (see docs/distribution.md for the full matrix):
+#   - linux-x64-glibc: also verified locally (2026-12-19).
+#   - linux-arm64 / darwin-arm64 / win32-x64 / win32-arm64: CI-only
+#     until a green run on this workflow is recorded in the docs.
+#   - darwin-x64: no job — ONNX Runtime 1.32.0 ships no macOS x86_64
+#     asset (404 verified); needs an ORT source build or older pin.
+#   - android-arm64: diagnostic job below, expected to fail closed
+#     (continue-on-error) until an Android ORT 1.32 asset exists
+#     (the Signalsmith pitch headers are arch-independent). It uploads
+#     nothing.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'engine/**'
+      - 'lib/**'
+      - 'python/**'
+      - 'scripts/stage-prebuild.sh'
+      - 'scripts/fetch-deps.sh'
+      - 'scripts/audit-artifacts.cjs'
+      - 'scripts/prepack-audit.cjs'
+      - 'scripts/audit-models.cjs'
+      - 'scripts/fetch-models.sh'
+      - 'models/catalog.json'
+      - 'models/LICENSES.md'
+      - 'package.json'
+      - '.github/workflows/native-distribution.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'engine/**'
+      - 'lib/**'
+      - 'python/**'
+      - 'scripts/stage-prebuild.sh'
+      - 'scripts/fetch-deps.sh'
+      - 'scripts/audit-artifacts.cjs'
+      - 'scripts/prepack-audit.cjs'
+      - 'scripts/audit-models.cjs'
+      - 'scripts/fetch-models.sh'
+      - 'models/catalog.json'
+      - 'models/LICENSES.md'
+      - 'package.json'
+      - '.github/workflows/native-distribution.yml'
+
+permissions:
+  contents: read
+
+env:
+  ORT_VERSION: "1.32.0"
+
+jobs:
+  native:
+    name: ${{ matrix.tag }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: linux-x64-glibc
+            os: ubuntu-22.04
+            wheel-plat: linux_x86_64
+          - tag: linux-arm64-glibc
+            os: ubuntu-24.04-arm
+            wheel-plat: linux_aarch64
+          - tag: darwin-arm64
+            os: macos-14
+            wheel-plat: macosx_11_0_arm64
+          - tag: win32-x64
+            os: windows-2022
+            wheel-plat: win_amd64
+          - tag: win32-arm64
+            os: windows-11-arm
+            wheel-plat: win_arm64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js (headers for the N-API build)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install build toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++
+
+      - name: Install build toolchain (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake
+
+      - name: Fetch pinned dependencies (ORT ${{ env.ORT_VERSION }} + pocketfft + rnnoise + signalsmith)
+        shell: bash
+        run: |
+          bash scripts/fetch-deps.sh --tag "${{ matrix.tag }}" --dest "$RUNNER_TEMP/chelsea-deps"
+          echo "CHELSEA_DEPS=$RUNNER_TEMP/chelsea-deps" >> "$GITHUB_ENV"
+
+      - name: Configure (Release, Node + JNI, RNNoise from source)
+        shell: bash
+        run: |
+          NODE_ROOT="$(dirname "$(dirname "$(command -v node)")")"
+          cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release \
+            -DORT_ROOT="$CHELSEA_DEPS/ort132" \
+            -DRNNOISE_ROOT="$CHELSEA_DEPS/rnnoise" \
+            -DPOCKETFFT_ROOT="$CHELSEA_DEPS/pocketfft" \
+            -DSIGNALSMITH_STRETCH_ROOT="$CHELSEA_DEPS/signalsmith-stretch" \
+            -DSIGNALSMITH_LINEAR_ROOT="$CHELSEA_DEPS/signalsmith-linear" \
+            -DCHELSEA_RNNOISE_FROM_SOURCE=ON \
+            -DCHELSEA_BUILD_NODE=ON \
+            -DCHELSEA_BUILD_JNI=ON \
+            -DCHELSEA_BUILD_CLI=OFF \
+            -DNODE_ROOT="$NODE_ROOT"
+
+      - name: Build native targets (bounded parallelism)
+        shell: bash
+        run: cmake --build build -j2 --target chelsea chelsea_node chelsea_jni test_istft_synthetic test_audio_dsp test_embedding_catalog test_registry smoke
+
+      - name: Smoke-test model-free native binaries
+        shell: bash
+        run: |
+          for t in test_istft_synthetic test_audio_dsp test_embedding_catalog; do
+            if [ -f "build/$t.exe" ]; then "./build/$t.exe"; else "./build/$t"; fi
+          done
+
+      - name: Install to a relocatable tree
+        shell: bash
+        run: cmake --install build --prefix install-tree
+
+      - name: Stage platform prebuild + Python _native
+        shell: bash
+        run: |
+          bash scripts/stage-prebuild.sh \
+            --build-dir install-tree \
+            --tag "${{ matrix.tag }}" \
+            --ort-root install-tree \
+            --python-native python/chelsea_core/_native
+
+      - name: Audit staged artifacts
+        shell: bash
+        run: node scripts/audit-artifacts.cjs "prebuilds/${{ matrix.tag }}" python/chelsea_core/_native
+
+      # Pinned models (0.1.0 models-v1 split): stage the five pinned
+      # .onnx files and verify SHA-256 against models/catalog.json.
+      # They are release assets (GitHub `models-v1`), NOT npm payload —
+      # the pack audit fails if any .onnx would enter the tarball.
+      # Four files download from kiarina/MeanVC2-ONNX; freev.onnx must
+      # already be present in the checkout (verified staged export —
+      # see scripts/fetch-models.sh blocker note) or supplied via
+      # FREEV_ONNX_SRC. Fails loudly otherwise, by design.
+      - name: Stage and audit pinned models (release assets, not packed)
+        shell: bash
+        env:
+          FREEV_ONNX_SRC: ${{ vars.FREEV_ONNX_SRC }}
+        run: |
+          bash scripts/fetch-models.sh
+          node scripts/audit-models.cjs
+
+      - name: Pack npm tarball (prepack audit runs via prepack hook)
+        shell: bash
+        run: npm pack
+
+      - name: Build platform Python wheel
+        shell: bash
+        run: |
+          CHELSEA_WHEEL_PLAT_NAME="${{ matrix.wheel-plat }}" \
+            python3 -m pip wheel --no-build-isolation --no-deps -w python-dist python/
+          python3 - <<'PY'
+          import glob, zipfile
+          for w in glob.glob("python-dist/*.whl"):
+              names = zipfile.ZipFile(w).namelist()
+              bad = [n for n in names if n.endswith((".onnx", ".npy", ".f32", ".weights"))]
+              assert not bad, f"forbidden files in wheel {w}: {bad}"
+              assert any("_native/" in n for n in names), f"no _native libs in {w}"
+              print(f"wheel audit OK: {w}")
+          PY
+
+      - name: Upload distribution artifacts (with SHA256SUMS)
+        uses: actions/upload-artifact@v4
+        with:
+          name: chelsea-${{ matrix.tag }}
+          path: |
+            prebuilds/${{ matrix.tag }}/
+            *.tgz
+            python-dist/*.whl
+          retention-days: 14
+
+  android:
+    name: android-arm64 (diagnostic, blocked)
+    runs-on: ubuntu-latest
+    # Expected to fail closed today: no Android ORT 1.32 asset exists
+    # yet (Signalsmith pitch headers are arch-independent, phase 10).
+    # continue-on-error keeps the desktop matrix meaningful while the
+    # failed job stays visible.
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Document blockers (ORT Android asset)
+        shell: bash
+        run: |
+          echo "::error::Android arm64-v8a is blocked (docs/distribution.md):"
+          echo "::error::1. ONNX Runtime 1.32.0 release has no Android asset (verified 2026-12-19)."
+          bash scripts/fetch-deps.sh --tag android-arm64 --dest "$RUNNER_TEMP/chelsea-deps" || true
+          exit 1
+
+  summary:
+    name: Distribution matrix summary
+    needs: [native, android]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report matrix status (never upgrades CI-only to verified)
+        run: |
+          echo "native matrix result: ${{ needs.native.result }}"
+          echo "android diagnostic result: ${{ needs.android.result }} (blocked by design, see docs/distribution.md)"
+          echo "Artifacts are CI builds only; publication remains gated (publish.yml)."
+          test "${{ needs.native.result }}" = "success"

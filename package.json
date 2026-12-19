@@ -1,10 +1,10 @@
 {
 	"name": "chelsea-core",
 	"version": "0.1.0",
-	"description": "Node.js binding for the Chelsea Core 48 kHz voice-conversion engine (thin wrapper over the chelsea_audio_* C ABI via a worker-thread N-API addon). Standalone local package; not published (no project license selected yet).",
+	"description": "Node.js binding for the Chelsea Core 48 kHz voice-conversion engine (thin wrapper over the chelsea_audio_* C ABI via a worker-thread N-API addon), with seven built-in voice embeddings. Model weights are fetched on first use from the GitHub release models-v1 into the per-user cache (SHA-256 verified); only the model catalog and license texts ship in this tarball.",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/fox3000foxy/chelsea-core"
+		"url": "git+https://github.com/fox3000foxy/chelsea-core.git"
 	},
 	"main": "lib/index.cjs",
 	"types": "index.d.ts",
@@ -17,10 +17,12 @@
 	},
 	"scripts": {
 		"test": "node --test test/",
-		"test:modelfree": "node --test test/loading.test.cjs test/stream.test.cjs test/wav.test.cjs test/embeddings.test.cjs",
+		"test:modelfree": "node --test test/loading.test.cjs test/model-download.test.cjs test/bundled-models.test.cjs test/stream.test.cjs test/wav.test.cjs test/embeddings.test.cjs",
 		"benchmark:offline": "node scripts/benchmark-offline.cjs",
 		"prepack": "node scripts/prepack-audit.cjs",
 		"pack:check": "node scripts/prepack-audit.cjs --check-only",
+		"audit:models": "node scripts/audit-models.cjs",
+		"fetch:models": "bash scripts/fetch-models.sh",
 		"pack:smoke": "node scripts/pack-smoke.cjs",
 		"typecheck": "tsc --noEmit --project tsconfig.json",
 		"format": "bunx --bun @biomejs/biome format --write lib scripts test examples index.d.ts eslint.config.ts",
@@ -44,10 +46,18 @@
 	"files": [
 		"lib/",
 		"examples/",
+		"embeddings/builtins/",
+		"models/catalog.json",
+		"models/LICENSES.md",
+		"models/SHA256SUMS",
+		"models/licenses/",
 		"index.d.ts",
-		"prebuilds/linux-x64-glibc/",
+		"prebuilds/",
+		"LICENSE",
 		"LICENSE-MIT",
-		"CREDITS.md"
+		"CREDITS.md",
+		"THIRD_PARTY_NOTICES.md",
+		"ORT-THIRD-PARTY-NOTICES.txt"
 	],
 	"keywords": [
 		"voice-conversion",
@@ -67,5 +77,6 @@
 		"jiti": "^2.7.0",
 		"typescript": "^6.0.3",
 		"typescript-eslint": "^8.76.0"
-	}
+	},
+	"license": "MIT"
 }
