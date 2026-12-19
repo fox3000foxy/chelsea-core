@@ -1,3 +1,4 @@
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <onnxruntime_cxx_api.h>
@@ -24,7 +25,12 @@ int main() {
             std::string path =
                 std::string("../models/") + name + ".onnx";
 
-            Ort::Session session(env, path.c_str(), options);
+            // ORT's Session path type is wchar_t on Windows and char
+            // elsewhere; std::filesystem::u8path(...).c_str() yields
+            // the native form on both (same idiom as OnnxModel).
+            // A raw path.c_str() fails to compile with MSVC.
+            auto ort_path = std::filesystem::u8path(path);
+            Ort::Session session(env, ort_path.c_str(), options);
 
             std::cout << name << ": OK"
                       << " | Inputs: " << session.GetInputCount()
