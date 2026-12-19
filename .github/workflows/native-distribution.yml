@@ -41,6 +41,10 @@ on:
       - 'models/LICENSES.md'
       - 'package.json'
       - '.github/workflows/native-distribution.yml'
+      - '.github/workflows/publish.yml'
+      - 'platforms/**'
+      - 'scripts/assemble-release.cjs'
+      - 'scripts/publish-package.sh'
   push:
     branches: [main]
     paths:
@@ -59,6 +63,10 @@ on:
       - 'models/LICENSES.md'
       - 'package.json'
       - '.github/workflows/native-distribution.yml'
+      - '.github/workflows/publish.yml'
+      - 'platforms/**'
+      - 'scripts/assemble-release.cjs'
+      - 'scripts/publish-package.sh'
 
 permissions:
   contents: read

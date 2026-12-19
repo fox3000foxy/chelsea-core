@@ -20,6 +20,7 @@ node_modules/
 # npm package (chelsea-core): staged prebuild + tarballs are local build artifacts
 /prebuilds/
 *.tgz
+/release-dist/
 
 # Python package (python/): local wheel/sdist/install build artifacts
 /python/build/

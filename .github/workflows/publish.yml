@@ -1,71 +1,257 @@
 name: Publish Package
 
-# Chelsea code is MIT, Copyright (c) 2026 fox3000foxy (owner-confirmed
-# 2026-12-19, see LICENSE); model weights keep their own licenses and
-# ship as GitHub release assets on tag `models-v1` (see
-# docs/release-models.md). The npm tarball carries no ONNX weights, so
-# it publishes directly (the 220 MB bundled tarball hit HTTP 413).
+# Chelsea 0.1.1 multiplatform npm release, manual only. Pushing a tag
+# never publishes by itself: scripts/publish-package.sh creates the
+# annotated v<version> tag and this workflow must then be dispatched
+# explicitly from that tag ref:
 #
-# This workflow is MANUAL ONLY (workflow_dispatch with an explicit
-# confirmation input): pushing a v* tag never publishes by itself.
-# Prerequisites before dispatch:
-#   1. the `models-v1` GitHub release exists with all five pinned
-#      assets (verified by the pre-publish check below);
-#   2. npm trusted publishing (OIDC) configured for this repository
-#      on the npm account, or NPM_TOKEN set as a repository secret.
+#   gh workflow run publish.yml --ref v0.1.1 -f confirm=dry-run -f dry_run=true
+#   gh workflow run publish.yml --ref v0.1.1 -f confirm=publish -f dry_run=false
+#
+# Assembly is exact-commit and reproducible:
+#   1. checkout the dispatched commit and verify that the v<version>
+#      tag points at it (publish mode; dry-run only warns so the flow
+#      can be rehearsed before tagging);
+#   2. find the successful native-distribution run whose headSha is
+#      exactly that commit, and download its five chelsea-<tag>
+#      artifacts (linux-x64-glibc, linux-arm64-glibc, darwin-arm64,
+#      win32-x64, win32-arm64);
+#   3. assemble six tarballs with scripts/assemble-release.cjs (main
+#      JS shell plus five platform optional packages), auditing every
+#      staged slot, every SHA256SUMS, and every tarball file list.
+#      No tarball may contain ONNX weights (models stay GitHub release
+#      assets on models-v1, downloaded into the per-user cache) and
+#      the main tarball may contain no native binaries;
+#   4. publish the five platform packages first and the main package
+#      last, so the main package never becomes installable before the
+#      exact-version optionalDependencies it names exist.
+#
+# Publishing uses npm OIDC trusted publishing only: id-token: write,
+# actions/setup-node with the npm registry URL, npm 11.5.1 or newer,
+# and no npm token environment variable anywhere in this workflow. A trusted
+# publisher must be configured on npmjs.com for each of the six
+# packages (organization fox3000foxy, repository chelsea-core,
+# workflow file publish.yml); see docs/release-models.md for the
+# exact owner commands. Chelsea code is MIT, Copyright (c) 2026
+# fox3000foxy (LICENSE); model weights keep their own licenses.
+
 on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type publish to publish chelsea-core from this commit"
+        description: "Type publish to publish, or dry-run to rehearse without publishing"
         required: true
         type: string
+      dry_run:
+        description: "Rehearse assembly and npm publish --dry-run only"
+        required: true
+        default: false
+        type: boolean
 
 permissions:
-  id-token: write  # Required for OIDC trusted publishing
   contents: read
 
 jobs:
-  publish:
+  assemble:
+    name: Assemble release tarballs (exact commit)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Require explicit confirmation
         env:
           CONFIRM: ${{ inputs.confirm }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "$CONFIRM" != "publish" ]; then
-            echo "::error::Refusing to publish without confirmation."
-            echo "Re-run with the 'confirm' input set to: publish"
-            exit 1
+          if [ "$DRY_RUN" = "true" ]; then
+            if [ "$CONFIRM" != "dry-run" ]; then
+              echo "::error::Dry-run mode requires the 'confirm' input set to: dry-run"
+              exit 1
+            fi
+            echo "Dry-run mode: assembly and publish --dry-run only, nothing will be published."
+          else
+            if [ "$CONFIRM" != "publish" ]; then
+              echo "::error::Refusing to publish without confirmation."
+              echo "Re-run with the 'confirm' input set to: publish (or use dry_run=true with confirm=dry-run to rehearse)."
+              exit 1
+            fi
           fi
 
-      - name: Verify license + platform gate
+      - name: Setup Node.js (OIDC trusted publishing)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Require npm 11.5.1 or newer for trusted publishing
         run: |
-          node -e "const p=require('./package.json'); if(p.license!=='MIT') throw new Error('license must be MIT'); if(JSON.stringify(p.os)!=='[\"linux\"]'||JSON.stringify(p.cpu)!=='[\"x64\"]'||JSON.stringify(p.libc)!=='[\"glibc\"]') throw new Error('platform metadata must be linux/x64/glibc');"
+          node --version
+          npm --version
+          node -e "const [a,b]=require('child_process').execSync('npm --version',{encoding:'utf8'}).trim().split('.').map(Number); if(!(a>11||(a===11&&b>=5))) { console.error('::error::npm 11.5.1 or newer is required for OIDC trusted publishing'); process.exit(1); }"
+          echo "npm version OK for trusted publishing (no npm token is set anywhere in this workflow)."
+
+      - name: Verify exact commit, version contract and pack audit
+        id: meta
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="v${VERSION}"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          echo "version=$VERSION tag=$TAG commit=$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          git fetch --tags --quiet
+          TAG_SHA="$(git rev-list -n 1 "$TAG" 2>/dev/null || true)"
+          if [ "$DRY_RUN" = "true" ]; then
+            if [ -z "$TAG_SHA" ] || [ "$TAG_SHA" != "$HEAD_SHA" ]; then
+              echo "::warning::Dry run: tag $TAG does not point at $HEAD_SHA yet (tag sha: ${TAG_SHA:-none}). Publish mode requires an exact match."
+            else
+              echo "tag $TAG points at HEAD $HEAD_SHA"
+            fi
+          else
+            if [ -z "$TAG_SHA" ]; then
+              echo "::error::Tag $TAG not found. Create and push it first: CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package"
+              exit 1
+            fi
+            if [ "$TAG_SHA" != "$HEAD_SHA" ]; then
+              echo "::error::Tag $TAG points at $TAG_SHA, but this workflow runs on $HEAD_SHA. Dispatch from the tag ref: gh workflow run publish.yml --ref $TAG -f confirm=publish -f dry_run=false"
+              exit 1
+            fi
+            echo "tag $TAG == commit $HEAD_SHA (exact-commit release)"
+          fi
+          node scripts/assemble-release.cjs --check-only
           node scripts/prepack-audit.cjs --check-only
+
+      - name: Refuse already-published npm versions (publish mode)
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          for name in chelsea-core chelsea-core-linux-x64-glibc chelsea-core-linux-arm64-glibc chelsea-core-darwin-arm64 chelsea-core-win32-x64 chelsea-core-win32-arm64; do
+            if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
+              found="$(npm view "${name}@${VERSION}" version)"
+              if [ "$found" = "$VERSION" ]; then
+                if [ "$DRY_RUN" = "true" ]; then
+                  echo "::warning::${name}@${VERSION} already exists on npm (dry run only warns; publish mode refuses)."
+                else
+                  echo "::error::${name}@${VERSION} already exists on npm. Refusing to republish; bump the version instead."
+                  exit 1
+                fi
+              fi
+            fi
+          done
+          echo "npm version check done for ${VERSION}."
 
       - name: Verify models-v1 release assets exist
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          assets="$(gh api "repos/${{ github.repository }}/releases/tags/models-v1" --jq '.assets[].name' | sort)"
+          assets="$(gh api "repos/${{ github.repository }}/releases/tags/models-v1" --jq '.assets[] | [.name, .size] | @tsv' | sort)"
           echo "models-v1 assets:"; echo "$assets"
-          for f in fbank.onnx asr.onnx gtm.onnx dit.onnx freev.onnx; do
-            echo "$assets" | grep -qx "$f" || { echo "::error::models-v1 is missing asset $f — create the release first (docs/release-models.md)"; exit 1; }
+          node -e "const c=require('./models/catalog.json'); for(const m of c.models) console.log(m.file+'\t'+m.bytes)" | while IFS="$(printf '\t')" read -r f size; do
+            echo "$assets" | grep -qx "$(printf '%s\t%s' "$f" "$size")" || { echo "::error::models-v1 is missing asset $f (${size} bytes) or its size differs from models/catalog.json - see docs/release-models.md"; exit 1; }
           done
 
+      - name: Find exact-commit native-distribution run and download artifacts
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          HEAD_SHA="$(git rev-parse HEAD)"
+          RUN_ID="$(gh run list --workflow native-distribution.yml --commit "$HEAD_SHA" --status success --limit 5 --json databaseId,headSha --jq '.[0].databaseId')"
+          RUN_SHA="$(gh run list --workflow native-distribution.yml --commit "$HEAD_SHA" --status success --limit 5 --json databaseId,headSha --jq '.[0].headSha')"
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "::error::No successful native-distribution run found for exact commit $HEAD_SHA. Run it first: gh workflow run native-distribution.yml --ref main"
+            exit 1
+          fi
+          if [ "$RUN_SHA" != "$HEAD_SHA" ]; then
+            echo "::error::Native-distribution run $RUN_ID headSha $RUN_SHA != $HEAD_SHA. Refusing non-exact-commit artifacts."
+            exit 1
+          fi
+          echo "Using native-distribution run $RUN_ID for commit $HEAD_SHA"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "native-distribution run: $RUN_ID (commit $HEAD_SHA)" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p artifacts
+          for tag in linux-x64-glibc linux-arm64-glibc darwin-arm64 win32-x64 win32-arm64; do
+            gh run download "$RUN_ID" --name "chelsea-${tag}" --dir "artifacts/chelsea-${tag}"
+          done
+          find artifacts -maxdepth 4 -type d | sort
+
+      - name: Assemble and audit release tarballs
+        env:
+          RUN_ID: ${{ steps.download.outputs.run_id }}
+        run: |
+          HEAD_SHA="$(git rev-parse HEAD)"
+          node scripts/assemble-release.cjs --artifacts-dir artifacts --out release-dist --commit "$HEAD_SHA" --run-id "$RUN_ID"
+          ls -lh release-dist release-dist/tarballs
+          cat release-dist/SHA256SUMS
+
+      - name: Upload assembled release tarballs
+        uses: actions/upload-artifact@v4
+        with:
+          name: chelsea-release-tarballs
+          path: |
+            release-dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish to npm via OIDC trusted publishing
+    needs: assemble
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
       - name: Setup Node.js (OIDC trusted publishing)
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Update npm (OIDC support)
-        run: npm install -g npm@latest
+      - name: Require npm 11.5.1 or newer for trusted publishing
+        run: |
+          node --version
+          npm --version
+          node -e "const [a,b]=require('child_process').execSync('npm --version',{encoding:'utf8'}).trim().split('.').map(Number); if(!(a>11||(a===11&&b>=5))) { console.error('::error::npm 11.5.1 or newer is required for OIDC trusted publishing'); process.exit(1); }"
 
-      - name: Publish to npm
-        run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Download assembled release tarballs
+        uses: actions/download-artifact@v4
+        with:
+          name: chelsea-release-tarballs
+          path: release-dist
+
+      - name: Verify tarball checksums and order
+        run: |
+          ls -lh release-dist release-dist/tarballs
+          (cd release-dist/tarballs && sha256sum -c ../SHA256SUMS)
+          cat release-dist/manifest.json
+
+      # No npm token on either publish step below. npm detects the
+      # GitHub OIDC environment and exchanges the id-token directly, and
+      # generates provenance automatically for this public repository.
+      # Order comes from manifest.json: five platform packages first,
+      # the main chelsea-core package last.
+
+      - name: Dry-run publish to npm (no changes)
+        if: ${{ inputs.dry_run }}
+        run: |
+          for f in $(node -p "require('./release-dist/manifest.json').tarballs.map(t=>t.file).join(' ')"); do
+            echo "dry-run publish: $f"
+            npm publish --dry-run --access public "release-dist/tarballs/$f"
+          done
+
+      - name: Publish to npm via OIDC trusted publishing
+        if: ${{ !inputs.dry_run }}
+        run: |
+          for f in $(node -p "require('./release-dist/manifest.json').tarballs.map(t=>t.file).join(' ')"); do
+            echo "publish (OIDC, no token): $f"
+            npm publish --access public "release-dist/tarballs/$f"
+          done

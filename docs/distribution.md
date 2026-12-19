@@ -224,24 +224,43 @@ approved models-v1 set.
 ## Node loading (`chelsea-core`)
 
 `lib/index.cjs` resolves (first existing wins, explicit overrides
-must exist): `$CHELSEA_ADDON` / `options.addon`, then
+must exist): `$CHELSEA_ADDON` / `options.addon`, then the optional
+platform package installed for the host tag
+(`chelsea-core-<tag>/prebuilds/<tag>/chelsea_node.node`, resolved with
+`require.resolve`), then the dev-checkout slots
 `prebuilds/linux-<arch>-glibc/`, `prebuilds/linux-<arch>-musl/`,
 `prebuilds/<platform>-<arch>/`, `prebuilds/chelsea_node.node`,
-`build/Release/…`, package root — always filtered to the host
-`process.platform-arch`, so a multi-platform package (or a
-per-platform package staging only its own slot) can never load
-another platform's binary. For 0.1.0, `package.json` npm metadata is
-restricted to the verified **linux/x64/glibc** slot (`os`/`cpu`/`libc`
-enforced by the prepack audit) and packs `prebuilds/` (audited per
-slot; only the linux-x64-glibc slot is staged for this publish). The
-Node addon needs its companions
-(`libchelsea`, ONNX Runtime) in the same directory: `$ORIGIN`
-RUNPATH on Linux, `@loader_path` on macOS, same-directory DLL
-search on Windows.
+`build/Release/...`, and the package root. Resolution is always
+filtered to the host `process.platform-arch`, so another platform's
+binary can never load.
 
-Splitting into per-platform npm packages later (the usual
-`optionalDependencies` pattern) needs no loader change — only
-publishing decisions, gated below.
+For 0.1.1 the npm layout is the usual `optionalDependencies` pattern.
+The main `chelsea-core` package is a cross-platform JavaScript shell
+with no `os`/`cpu`/`libc` restriction and no native binaries in its
+tarball. Five platform packages (`chelsea-core-linux-x64-glibc`,
+`chelsea-core-linux-arm64-glibc`, `chelsea-core-darwin-arm64`,
+`chelsea-core-win32-x64`, `chelsea-core-win32-arm64`) each carry one
+audited prebuild slot plus the MIT and third-party notices, pin their
+own `os`/`cpu`/`libc`, and share the exact main-package version.
+`scripts/assemble-release.cjs` enforces that contract, audits every
+slot and tarball, and is the only assembly path the publish workflow
+uses. A single monolithic tarball with all five slots was rejected
+for 0.1.1: the slots total roughly 315 MB unpacked (the darwin slot
+alone is 152 MB before compression, including three identical ONNX
+Runtime dylib copies staged by the upstream symlink layout), which
+risks the npm registry payload limit that previously rejected the
+220 MB model tarball with HTTP 413. Per-platform tarballs assembled
+from the exact-commit CI artifacts measured 20 MB to 55 MB.
+
+Darwin staging correction (0.1.1): `scripts/stage-prebuild.sh` now
+also stages `libchelsea.2.dylib` next to `libchelsea.dylib`. Both the
+Mach-O install name of libchelsea and the dependency recorded in
+`chelsea_node.node` are `@rpath/libchelsea.2.dylib`, so the versioned
+filename must exist in the slot for dyld to resolve the addon. The
+file is a byte-identical copy; no code or acoustics change. The Node
+addon needs its companions (`libchelsea`, ONNX Runtime) in the same
+directory: `$ORIGIN` RUNPATH on Linux, `@loader_path` on macOS,
+same-directory DLL search on Windows.
 
 ## Python loading and platform wheels
 
@@ -406,8 +425,7 @@ wheel (audited by `scripts/audit-wheel.py`: no weights, `.f32` only
 the seven pinned built-ins) → upload `prebuilds/<tag>/` + tarball +
 wheel, retention 14 days; desktop jobs build the Node/Python
 artifacts only — JNI is OFF there so Windows/macOS runners need no
-JDK, and `package.json` npm metadata stays linux/x64/glibc-only
-until another target is proven). The Android job is a diagnostic
+JDK). The Android job is a diagnostic
 with an explicit `unsupported-blocked` job output: it passes only
 when the documented ORT-Android blocker reproduces exactly, and any
 other failure fails the job and the summary (no `continue-on-error`,
@@ -427,6 +445,22 @@ build → smoke → stage/audit → models → pack → wheel pipeline
 passed on that runner; it does not claim listening tests or Node
 inference runs on Windows/macOS/Linux-arm64 (the model-backed Node
 suite runs on Linux x64 in the test battery).
+
+Release assembly (0.1.1): `.github/workflows/publish.yml` is manual
+only (`workflow_dispatch` with `confirm` and `dry_run` inputs). In
+publish mode it verifies that tag `v<version>` points at the
+dispatched commit, finds the successful native-distribution run whose
+`headSha` is exactly that commit, downloads its five
+`chelsea-<tag>` artifacts, and runs
+`scripts/assemble-release.cjs --artifacts-dir artifacts` to pack and
+audit the six tarballs. It then publishes the five platform packages
+first and the main package last via npm OIDC trusted publishing (no
+`NODE_AUTH_TOKEN` anywhere in the workflow). `dry_run=true` with
+`confirm=dry-run` runs the identical assembly and audit plus
+`npm publish --dry-run` for every tarball, and publishes nothing.
+`scripts/publish-package.sh --dry-run` rehearses the local half of
+this flow (clean tree, contract, pack audit, duplicate tag and
+already-published checks) without creating a tag or release.
 
 ## Phase 8 local validation (2026-12-19, this host)
 

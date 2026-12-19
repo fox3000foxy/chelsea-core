@@ -95,6 +95,16 @@ stage_libs() { # stage_libs DESTDIR
       ;;
     darwin-*)
       copy_build_file "libchelsea.dylib" "$dest"
+      # The Mach-O install name of libchelsea and the dependency recorded
+      # in chelsea_node.node are both @rpath/libchelsea.2.dylib, so stage
+      # that exact filename as a second copy (same bytes, no acoustic
+      # change). Without it dyld cannot resolve the addon dependency.
+      if find_in_build "libchelsea.2.dylib" >/dev/null; then
+        copy_build_file "libchelsea.2.dylib" "$dest"
+      else
+        cp -L "$dest/libchelsea.dylib" "$dest/libchelsea.2.dylib"
+        echo "staged libchelsea.2.dylib (copy of libchelsea.dylib)"
+      fi
       copy_glob "$dest" "$ORT_ROOT/lib/libonnxruntime.dylib" "$ORT_ROOT/lib/libonnxruntime*.dylib" "$ORT_ROOT/lib/libonnxruntime_providers_shared.dylib"
       ;;
     linux-*)

@@ -21,10 +21,13 @@
  *      trees, caches) sit under any whitelisted directory and would be
  *      packed — the only `.f32` files allowed are the seven phase-9
  *      built-ins under `embeddings/builtins/`, verified by pin;
- *   3. the optional Linux prebuild contains only reviewed binaries
+ *   3. any staged prebuild slot contains only reviewed binaries
  *      (chelsea_node.node + its libchelsea/onnxruntime companions);
- *   4. the license/platform gates hold: package.json declares MIT on
- *      linux/x64/glibc only (the verified 0.1.0 platform).
+ *   4. the license/platform gates hold: package.json declares MIT and
+ *      carries no os/cpu/libc restriction, with the five platform
+ *      optionalDependencies pinned to this package version (0.1.1
+ *      multiplatform layout; native binaries ship only in those
+ *      platform packages, never in this main tarball).
  *
  * Run directly (`node scripts/prepack-audit.cjs`) for a check-only audit,
  * or let `prepack` run it before `npm pack`. Exits non-zero on any hit.
@@ -246,6 +249,7 @@ const PLATFORM_PREBUILD_FILES = {
 	]),
 	darwin: new Set([
 		"libchelsea.dylib",
+		"libchelsea.2.dylib",
 		"libonnxruntime.dylib",
 		"libonnxruntime.1.dylib",
 		"libonnxruntime.1.32.0.dylib",
@@ -287,6 +291,7 @@ const FORBIDDEN_EXT = new Set([
 	".so",
 	".dll",
 	".dylib",
+	".node",
 ]);
 // Directory names that must never be packed.
 const FORBIDDEN_DIRS = new Set([
@@ -446,21 +451,43 @@ if (pkg.license !== "MIT") {
 }
 auditCatalogPins(problems);
 
-// Platform gate (0.1.0 initial npm metadata): only the locally
-// verified Linux x64 glibc prebuild is claimed.
-if (JSON.stringify(pkg.os) !== JSON.stringify(["linux"])) {
-	problems.push(
-		`package.json "os" is ${JSON.stringify(pkg.os)}, expected ["linux"] (verified 0.1.0 platform)`,
-	);
+// Platform gate (0.1.1 multiplatform layout): the main package is the
+// cross-platform JavaScript shell. It must not restrict os/cpu/libc
+// (npm would refuse the other desktop targets) and must not pack any
+// native binary itself; the five platform optional packages below are
+// the only carriers of chelsea_node.node and its companions. Each
+// platform package pins its own os/cpu/libc (see platforms/*/package.json
+// and scripts/assemble-release.cjs, which re-verifies the same map).
+const EXPECTED_OPTIONAL = {
+	"chelsea-core-linux-x64-glibc": "linux/x64/glibc",
+	"chelsea-core-linux-arm64-glibc": "linux/arm64/glibc",
+	"chelsea-core-darwin-arm64": "darwin/arm64",
+	"chelsea-core-win32-x64": "win32/x64",
+	"chelsea-core-win32-arm64": "win32/arm64",
+};
+for (const field of ["os", "cpu", "libc"]) {
+	if (pkg[field] !== undefined) {
+		problems.push(
+			`package.json "${field}" is ${JSON.stringify(pkg[field])}, expected absent on the cross-platform main package (platform packages carry os/cpu/libc)`,
+		);
+	}
 }
-if (JSON.stringify(pkg.cpu) !== JSON.stringify(["x64"])) {
-	problems.push(
-		`package.json "cpu" is ${JSON.stringify(pkg.cpu)}, expected ["x64"] (verified 0.1.0 platform)`,
-	);
+const optional = pkg.optionalDependencies || {};
+for (const [name, plat] of Object.entries(EXPECTED_OPTIONAL)) {
+	if (optional[name] !== pkg.version) {
+		problems.push(
+			`package.json optionalDependencies["${name}"] is ${JSON.stringify(optional[name])}, expected exact version ${JSON.stringify(pkg.version)} (${plat} platform package must match the main version)`,
+		);
+	}
 }
-if (JSON.stringify(pkg.libc) !== JSON.stringify(["glibc"])) {
+for (const name of Object.keys(optional)) {
+	if (!(name in EXPECTED_OPTIONAL)) {
+		problems.push(`unexpected optionalDependency in package.json: ${name}`);
+	}
+}
+if ((pkg.files || []).some((f) => String(f).startsWith("prebuilds"))) {
 	problems.push(
-		`package.json "libc" is ${JSON.stringify(pkg.libc)}, expected ["glibc"] (verified 0.1.0 platform)`,
+		'package.json "files" must not include prebuilds/ on the main package (native binaries ship only in the platform optional packages)',
 	);
 }
 // `--check-only` (pack:check) runs the same audit without packing.
@@ -485,8 +512,9 @@ console.log(
 	"prepack audit OK: whitelist entries exist, ZERO .onnx weights packed (models-v1 " +
 		"release distribution; shipped catalog pins match the approved set), no unlisted " +
 		"caches/symlinks under packed paths, only the seven pinned built-in embeddings " +
-		"(.f32, SHA-256 verified) under embeddings/builtins/, prebuild limited to reviewed " +
-		"binaries, MIT code license (LICENSE, Copyright 2026 fox3000foxy) + template MIT " +
-		"notice (LICENSE-MIT) + THIRD_PARTY_NOTICES.md + ORT notices present, platform " +
-		"metadata linux/x64/glibc, no runtime dependencies.",
+		"(.f32, SHA-256 verified) under embeddings/builtins/, no native binaries in the " +
+		"main tarball (platform optional packages carry them), MIT code license " +
+		"(LICENSE, Copyright 2026 fox3000foxy) + template MIT notice (LICENSE-MIT) + " +
+		"THIRD_PARTY_NOTICES.md + ORT notices present, cross-platform main metadata " +
+		"with five exact-version platform optionalDependencies, no runtime dependencies.",
 );

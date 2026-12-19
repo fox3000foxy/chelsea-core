@@ -18,7 +18,14 @@
  *      downloader) and async APIs;
  *   3. offline reuse: with the base URL pointed at a dead port, a
  *      second handle resolves from the verified cache, no network;
- *   4. explicit override: `$CHELSEA_TEST_MODELS`, when set, is used
+ *   4. multiplatform layout (0.1.1): the main tarball carries no
+ *      native binaries. The host platform tarball is installed
+ *      alongside it when found under $CHELSEA_RELEASE_DIST (default
+ *      release-dist/tarballs/) or named by $CHELSEA_PLATFORM_TARBALL;
+ *      otherwise a locally staged prebuilds/<host-tag>/ slot is copied
+ *      into the installed main package as a dev-checkout fallback so
+ *      the smoke remains runnable before a full assembly;
+ *   5. explicit override: `$CHELSEA_TEST_MODELS`, when set, is used
  *      exactly as given.
  *
  * Usage:
@@ -195,8 +202,14 @@ function startFixtureServer() {
 			if (entry.includes("node_modules/") || entry.includes("__pycache__/"))
 				forbidden.push(entry);
 			if (entry.includes("deps/") || entry.includes("build/")) {
-				if (!entry.startsWith("package/prebuilds/")) forbidden.push(entry);
+				forbidden.push(entry);
 			}
+			// 0.1.1 layout: the main tarball is a JS shell. Native
+			// binaries ship only in the platform optional packages.
+			if (entry.startsWith("package/prebuilds/"))
+				forbidden.push(`native prebuild in main tarball: ${entry}`);
+			if (/\.(node|so|dll|dylib)$/.test(base))
+				forbidden.push(`native binary in main tarball: ${entry}`);
 			if (entry.includes(".part-")) forbidden.push(entry);
 		}
 		for (const id of BUILTIN_IDS) {
@@ -231,18 +244,71 @@ function startFixtureServer() {
 			path.join(project, "package.json"),
 			JSON.stringify({ name: "smoke", version: "0.0.0", private: true }),
 		);
-		run(
-			"npm",
-			[
-				"install",
-				tarball,
-				"--ignore-scripts",
-				"--no-audit",
-				"--no-fund",
-				"--no-progress",
-			],
-			{ cwd: project },
-		);
+		const pkgVersion = JSON.parse(
+			fs.readFileSync(path.join(root, "package.json"), "utf8"),
+		).version;
+		const platArch = `${process.platform}-${process.arch}`;
+		const hostTag =
+			process.platform === "linux" ? `${platArch}-glibc` : platArch;
+		const platformTarballName = `chelsea-core-${hostTag}-${pkgVersion}.tgz`;
+		let platformTarball = process.env.CHELSEA_PLATFORM_TARBALL || null;
+		if (!platformTarball) {
+			const candidate = path.join(
+				process.env.CHELSEA_RELEASE_DIST ||
+					path.join(root, "release-dist", "tarballs"),
+				platformTarballName,
+			);
+			if (fs.existsSync(candidate)) platformTarball = candidate;
+		}
+		const installArgs = [
+			"install",
+			tarball,
+			"--ignore-scripts",
+			"--no-audit",
+			"--no-fund",
+			"--no-progress",
+		];
+		if (platformTarball) {
+			installArgs.splice(2, 0, platformTarball);
+			console.log(`installing platform tarball: ${platformTarball}`);
+		} else {
+			// The 0.1.1 optionalDependencies are not on the registry
+			// until publish day. Omit them here, then simulate the
+			// platform package payload with the locally staged slot
+			// (loader fallback for dev checkouts) when one exists.
+			installArgs.push("--omit=optional");
+			const localSlot = path.join(root, "prebuilds", hostTag);
+			if (!fs.existsSync(path.join(localSlot, "chelsea_node.node"))) {
+				throw new Error(
+					`no platform tarball for ${hostTag} under release-dist/tarballs ` +
+						"and no local prebuilds/" +
+						hostTag +
+						" slot. Run: node scripts/assemble-release.cjs --from-local-prebuilds " +
+						"(local rehearsal) or --artifacts-dir <ci-artifacts> (exact-commit CI).",
+				);
+			}
+			console.log(
+				`no platform tarball found; using local prebuild slot ${localSlot} as dev fallback after install`,
+			);
+		}
+		run("npm", installArgs, {
+			cwd: project,
+			env: { npm_config_cache: path.join(scratch, "npm-cache") },
+		});
+		if (!platformTarball) {
+			const destSlot = path.join(
+				project,
+				"node_modules",
+				"chelsea-core",
+				"prebuilds",
+				hostTag,
+			);
+			fs.mkdirSync(path.dirname(destSlot), { recursive: true });
+			fs.cpSync(path.join(root, "prebuilds", hostTag), destSlot, {
+				recursive: true,
+			});
+			console.log(`copied local slot into installed package: ${destSlot}`);
+		}
 		console.log("install OK");
 
 		// 4. Cold-cache probe against the installed copy. A fresh

@@ -2,6 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const {
 	ChelseaError,
@@ -49,6 +50,47 @@ test("loading: default search finds the staged addon when present", () => {
 	assert.ok(resolved.endsWith(path.join("chelsea_node.node")));
 	assert.equal(getEmbeddingDim(), 256);
 	assert.equal((getAbiVersion() >> 16) & 0xff, 1);
+});
+
+test("loading: optional platform package wins over local slot when installed", () => {
+	// Simulate an installed platform optional package (0.1.1 layout) by
+	// staging a minimal chelsea-core-<host-tag> package in the repo
+	// node_modules, where require.resolve from lib/index.cjs finds it.
+	// Only resolution is asserted here (no binary load), and the fake
+	// package is removed afterwards.
+	const platArch = `${process.platform}-${process.arch}`;
+	const tag = process.platform === "linux" ? `${platArch}-glibc` : platArch;
+	if (
+		![
+			"linux-x64-glibc",
+			"linux-arm64-glibc",
+			"darwin-arm64",
+			"win32-x64",
+			"win32-arm64",
+		].includes(tag)
+	) {
+		return; // hosts without a 0.1.1 platform package
+	}
+	const fakeRoot = path.join(
+		__dirname,
+		"..",
+		"node_modules",
+		`chelsea-core-${tag}`,
+	);
+	const fakeAddon = path.join(fakeRoot, "prebuilds", tag, "chelsea_node.node");
+	const existedBefore = fs.existsSync(fakeRoot);
+	if (existedBefore) return; // real installation present; do not disturb it
+	try {
+		fs.mkdirSync(path.dirname(fakeAddon), { recursive: true });
+		fs.writeFileSync(
+			path.join(fakeRoot, "package.json"),
+			JSON.stringify({ name: `chelsea-core-${tag}`, version: "0.1.1" }),
+		);
+		fs.writeFileSync(fakeAddon, "not a real binary (resolution test only)");
+		assert.equal(resolveAddonPath(), fakeAddon);
+	} finally {
+		fs.rmSync(fakeRoot, { recursive: true, force: true });
+	}
 });
 
 test("syntheticEmbedding: deterministic, dim-correct, finite", () => {

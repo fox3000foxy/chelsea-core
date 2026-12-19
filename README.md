@@ -21,7 +21,17 @@ The engine is written in C++ and exposes a C API with Node.js, Python and Kotlin
 npm install chelsea-core
 ```
 
-The npm package currently supports Linux x64 (glibc) with Node.js 18 or later. Other platforms are under development.
+Version 0.1.1 is a multiplatform release for Node.js 18 or later. The main `chelsea-core` package contains the JavaScript loader and depends on one exact-version platform package per desktop target through `optionalDependencies`. npm installs only the package matching your host, and the loader loads `chelsea_node.node` from that package.
+
+| Platform | Platform package |
+| --- | --- |
+| Linux x64 (glibc) | `chelsea-core-linux-x64-glibc` |
+| Linux arm64 (glibc) | `chelsea-core-linux-arm64-glibc` |
+| macOS arm64 | `chelsea-core-darwin-arm64` |
+| Windows x64 | `chelsea-core-win32-x64` |
+| Windows arm64 | `chelsea-core-win32-arm64` |
+
+Do not install a platform package directly. Install `chelsea-core` and let npm select the matching optional package. Unsupported hosts (for example macOS x64 or Linux musl) get no prebuilt binary and must build from source, as described below. See [native distribution](docs/distribution.md) for the verification status of each target.
 
 ## Usage
 

@@ -1,4 +1,4 @@
-# Release runbook — models-v1 assets + npm 0.1.0 (supervisor steps)
+# Release runbook: models-v1 assets + npm 0.1.1 (supervisor steps)
 
 Status (2026-12-19): the `models-v1` release **exists** with the five
 pinned ONNX assets plus `LICENSES.md`/`SHA256SUMS`; do not recreate
@@ -71,25 +71,50 @@ node -e "const {ChelseaSync, loadBuiltinEmbedding} = require('./lib/index.cjs');
 # — it must still succeed without network.
 ```
 
-## 5. Publish npm (deliberate manual step)
+## 5. Publish npm 0.1.1 (deliberate manual step, CI only)
+
+Publishing never happens from a developer machine. The release script
+only validates the exact commit, creates the annotated tag, creates
+the GitHub release, and prints the dispatch commands. The publish
+workflow then assembles the six tarballs from the CI artifacts built
+for that exact commit and publishes them via OIDC trusted publishing
+with no npm token. The five platform packages publish first and the
+main package publishes last.
 
 ```sh
+# Local rehearsal. Creates nothing (no tag, no release, no publish):
+bash scripts/publish-package.sh --dry-run
 npm run pack:check
-npm pack --dry-run   # eyeball: 37 files, ZERO .onnx, ~17 MB
-CHELSEA_MODELS_SILENT=1 node scripts/pack-smoke.cjs   # full local rehearsal (optional, needs staged models/)
+CHELSEA_MODELS_SILENT=1 node scripts/pack-smoke.cjs   # pack, install and inference rehearsal
 
-# Option A — tag + workflow (workflow_dispatch, confirm=publish):
+# Real release. Requires a clean tree on main at origin/main, a
+# successful native-distribution run for that exact commit, the
+# models-v1 assets above, and trusted-publishing configuration for
+# all six npm packages (see blockers below):
 CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package
 
-# Option B — direct publish (same preconditions):
-npm publish --access public
+# That pushes tag v0.1.1 and creates GitHub release v0.1.1. Then
+# rehearse in CI, listen to the validation renders, and only then
+# dispatch the real publish from the tag ref:
+gh workflow run publish.yml --ref v0.1.1 -f confirm=dry-run -f dry_run=true
+gh workflow run publish.yml --ref v0.1.1 -f confirm=publish -f dry_run=false
+
+# Equivalent without gh: GitHub Actions, Publish Package workflow,
+# run workflow from tag v0.1.1, confirm=publish, dry_run=false.
 ```
 
-Then verify a clean install:
+There is no direct `npm publish` path for 0.1.1. A local publish
+would bypass the exact-commit CI assembly, the tarball audits, and
+OIDC trusted publishing.
+
+Then verify a clean install from the published packages. npm selects
+the one platform package matching the host through the main package
+`optionalDependencies`; model weights still download on first use
+into the verified per-user cache:
 
 ```sh
 mkdir -p /tmp/chelsea-clean && cd /tmp/chelsea-clean
-npm init -y && npm install chelsea-core
+npm init -y && npm install chelsea-core@0.1.1
 node -e "const {Chelsea, loadBuiltinEmbedding} = require('chelsea-core'); (async () => { const v = await Chelsea.create(loadBuiltinEmbedding('skye').values); console.log(v.modelsPath, (await v.process(new Float32Array(960))).every(Number.isFinite)); await v.close(); })();"
 ```
 
@@ -111,13 +136,45 @@ node -e "const {Chelsea, loadBuiltinEmbedding} = require('chelsea-core'); (async
 3. **RNNoise legacy `.a` vs from-source acoustics differ** (37.4%
    pitch-0 RMSΔ) — validated Linux acoustics use the legacy archive;
    unresolved (see `docs/distribution.md`).
-4. **Platform scope**: npm metadata is linux/x64/glibc only (verified
-   prebuild). Other platforms build from source; no prebuilds claimed.
+4. **Platform scope (0.1.1)**: five desktop platform packages ship
+   as optionalDependencies of the main package (linux-x64-glibc,
+   linux-arm64-glibc, darwin-arm64, win32-x64, win32-arm64). Their
+   verification scope is the recorded CI pipeline in
+   `docs/distribution.md` (build, model-free smoke, staging audit,
+   models audit, pack or wheel audit on the native runner). Node
+   model-backed inference is locally verified only on Linux x64; no
+   listening test or Node inference run is claimed for the other
+   four targets until recorded.
 5. **Python/Kotlin bindings** keep explicit-paths models (no cache
-   download) — the 0.1.0 npm publish target is the Node package.
-6. **npm account readiness**: `npm whoami` / trusted-publishing (OIDC)
-   configuration for `fox3000foxy/chelsea-core` must be in place
-   before step 5 (`publish.yml` needs repo config or `NPM_TOKEN`).
+   download). The 0.1.1 npm publish target is the Node package set.
+6. **npm trusted publishing (OIDC)**: `publish.yml` uses no npm token
+   at all. A trusted publisher must exist on npmjs.com for each of
+   the six packages (`chelsea-core` plus the five
+   `chelsea-core-<tag>` packages), each bound to organization
+   `fox3000foxy`, repository `chelsea-core`, workflow file
+   `publish.yml`, with publish permission and no environment name.
+   With npm 11.5.1 or newer the owner can configure each one with:
+
+   ```sh
+   npm trust github chelsea-core --repo fox3000foxy/chelsea-core --file publish.yml --allow-publish --yes
+   npm trust github chelsea-core-linux-x64-glibc --repo fox3000foxy/chelsea-core --file publish.yml --allow-publish --yes
+   npm trust github chelsea-core-linux-arm64-glibc --repo fox3000foxy/chelsea-core --file publish.yml --allow-publish --yes
+   npm trust github chelsea-core-darwin-arm64 --repo fox3000foxy/chelsea-core --file publish.yml --allow-publish --yes
+   npm trust github chelsea-core-win32-x64 --repo fox3000foxy/chelsea-core --file publish.yml --allow-publish --yes
+   npm trust github chelsea-core-win32-arm64 --repo fox3000foxy/chelsea-core --file publish.yml --allow-publish --yes
+   ```
+
+   These commands need an interactive npm login with one-time
+   passwords and must be run by the account owner; they were not run
+   while preparing 0.1.1. If npm refuses to configure a platform
+   package before its first publish exists, publish that one package
+   first through the npmjs.com trusted-publisher form for a package
+   you own (or a one-time manual publish by the owner), configure
+   trust immediately afterwards, and only then run the full workflow.
+   Verify the result with `npm trust list <package>` for all six
+   names before dispatching `confirm=publish`. A dry-run dispatch
+   (`npm publish --dry-run`) proves assembly and tarball validity
+   without proving the OIDC trust relationship itself.
 
 ## Cache / download behaviour reference
 

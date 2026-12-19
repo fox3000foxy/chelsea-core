@@ -1,0 +1,39 @@
+{
+	"name": "chelsea-core-linux-x64-glibc",
+	"version": "0.1.1",
+	"description": "Linux x64 (glibc) native prebuild for chelsea-core 0.1.1: chelsea_node.node, libchelsea and ONNX Runtime companions. Install chelsea-core instead of this package directly; npm installs this package only on matching Linux x64 (glibc) hosts.",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/fox3000foxy/chelsea-core.git"
+	},
+	"main": "index.cjs",
+	"engines": {
+		"node": ">=18"
+	},
+	"os": [
+		"linux"
+	],
+	"cpu": [
+		"x64"
+	],
+	"libc": [
+		"glibc"
+	],
+	"files": [
+		"prebuilds/linux-x64-glibc/",
+		"index.cjs",
+		"LICENSE",
+		"LICENSE-MIT",
+		"CREDITS.md",
+		"THIRD_PARTY_NOTICES.md",
+		"ORT-THIRD-PARTY-NOTICES.txt"
+	],
+	"keywords": [
+		"voice-conversion",
+		"audio",
+		"onnx",
+		"n-api",
+		"chelsea-core-prebuild"
+	]
+}

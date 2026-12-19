@@ -1,6 +1,6 @@
 {
 	"name": "chelsea-core",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Node.js binding for the Chelsea Core 48 kHz voice-conversion engine (thin wrapper over the chelsea_audio_* C ABI via a worker-thread N-API addon), with seven built-in voice embeddings. Model weights are fetched on first use from the GitHub release models-v1 into the per-user cache (SHA-256 verified); only the model catalog and license texts ship in this tarball.",
 	"repository": {
 		"type": "git",
@@ -24,6 +24,8 @@
 		"audit:models": "node scripts/audit-models.cjs",
 		"fetch:models": "bash scripts/fetch-models.sh",
 		"pack:smoke": "node scripts/pack-smoke.cjs",
+		"release:check": "node scripts/assemble-release.cjs --check-only",
+		"release:assemble": "node scripts/assemble-release.cjs",
 		"typecheck": "tsc --noEmit --project tsconfig.json",
 		"format": "bunx --bun @biomejs/biome format --write lib scripts test examples index.d.ts eslint.config.ts",
 		"check": "bunx --bun @biomejs/biome check lib scripts test examples index.d.ts eslint.config.ts",
@@ -34,15 +36,13 @@
 	"engines": {
 		"node": ">=18"
 	},
-	"os": [
-		"linux"
-	],
-	"cpu": [
-		"x64"
-	],
-	"libc": [
-		"glibc"
-	],
+	"optionalDependencies": {
+		"chelsea-core-linux-x64-glibc": "0.1.1",
+		"chelsea-core-linux-arm64-glibc": "0.1.1",
+		"chelsea-core-darwin-arm64": "0.1.1",
+		"chelsea-core-win32-x64": "0.1.1",
+		"chelsea-core-win32-arm64": "0.1.1"
+	},
 	"files": [
 		"lib/",
 		"examples/",
@@ -52,7 +52,6 @@
 		"models/SHA256SUMS",
 		"models/licenses/",
 		"index.d.ts",
-		"prebuilds/",
 		"LICENSE",
 		"LICENSE-MIT",
 		"CREDITS.md",
