@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Adapted from itsrealfortune/module-template scripts/publish-package.sh
-# (MIT License, Copyright (c) 2026 itsrealfortune - see LICENSE-MIT).
+# (MIT License, Copyright (c) 2026 itsrealfortune - see THIRD_PARTY_NOTICES.md).
 #
 # Chelsea release flow for 0.1.1 (multiplatform npm layout):
 #   * this script NEVER runs npm publish locally. It validates the exact
@@ -9,7 +9,18 @@
 #     publish.yml dispatch commands. Publishing itself happens only in
 #     GitHub Actions via OIDC trusted publishing (no npm token), from
 #     tarballs assembled in CI from the native-distribution artifacts
-#     built for that same commit (scripts/assemble-release.cjs).
+#     of an explicitly selected source run (scripts/assemble-release.cjs).
+#   * the source run is explicit, never implicit: pass --source-run-id
+#     (or CHELSEA_SOURCE_RUN_ID) for a successful native-distribution
+#     run. scripts/verify-native-reuse.cjs fails closed unless that
+#     run is a completed success of the correct workflow at the
+#     source SHA, the source SHA is the release commit or an ancestor
+#     of it, every changed file is in the exact reuse allowlist for
+#     this release, the native input fingerprint is unchanged, and
+#     the package.json diffs are LICENSE-MIT removal only. For 0.1.1
+#     the verified source is run 50512867211 at cafbd22; the five
+#     native prebuilds are reused from it without recompilation.
+#     The publish workflow records both source and release SHAs.
 #   * a deliberate acknowledgement gate (CHELSEA_PUBLISH_GATE=acknowledged)
 #     is required for the real mode, so publication is always a reviewed
 #     human action, never a side effect of pushing code.
@@ -21,22 +32,35 @@
 #     never deleted and republished. Bump the version instead.
 #
 # Usage:
-#   bash scripts/publish-package.sh --dry-run
-#   CHELSEA_PUBLISH_GATE=acknowledged bash scripts/publish-package.sh
+#   bash scripts/publish-package.sh --dry-run --source-run-id 50512867211
+#   CHELSEA_PUBLISH_GATE=acknowledged bash scripts/publish-package.sh --source-run-id 50512867211
+# Optional: --source-sha SHA (defaults to the verified run head SHA),
+# or CHELSEA_SOURCE_RUN_ID / CHELSEA_SOURCE_SHA environment variables.
 set -euo pipefail
 
 DRY_RUN=0
-for arg in "$@"; do
-  case "$arg" in
-    --dry-run) DRY_RUN=1 ;;
+SOURCE_RUN_ID_INPUT="${CHELSEA_SOURCE_RUN_ID:-}"
+SOURCE_SHA_INPUT="${CHELSEA_SOURCE_SHA:-}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1; shift ;;
+    --source-run-id)
+      [[ $# -ge 2 ]] || { echo "Error: --source-run-id requires a value (try --help)" >&2; exit 2; }
+      SOURCE_RUN_ID_INPUT="$2"; shift 2 ;;
+    --source-sha)
+      [[ $# -ge 2 ]] || { echo "Error: --source-sha requires a value (try --help)" >&2; exit 2; }
+      SOURCE_SHA_INPUT="$2"; shift 2 ;;
     -h|--help)
-      echo "usage: $0 [--dry-run]"
-      echo "  --dry-run   validate only; create no tag, release or publish"
+      echo "usage: $0 [--dry-run] --source-run-id ID [--source-sha SHA]"
+      echo "  --dry-run          validate only; create no tag, release or publish"
+      echo "  --source-run-id ID successful native-distribution run to reuse (required in real mode)"
+      echo "  --source-sha SHA   expected head SHA of that run (verified against gh when set)"
       echo "  (real mode) requires CHELSEA_PUBLISH_GATE=acknowledged"
+      echo "  CHELSEA_SOURCE_RUN_ID / CHELSEA_SOURCE_SHA are accepted as fallbacks."
       exit 0
       ;;
     *)
-      echo "Error: unknown argument: $arg (try --help)" >&2
+      echo "Error: unknown argument: $1 (try --help)" >&2
       exit 2
       ;;
   esac
@@ -112,9 +136,9 @@ if [[ "${TAG_EXISTS_LOCAL}" == "true" || "${TAG_EXISTS_REMOTE}" == "true" ]]; th
   exit 1
 fi
 
-# Exact-commit checks. The tag must point at the commit that CI built:
-# the publish workflow re-verifies tag == dispatched commit == the
-# native-distribution run headSha before assembling anything.
+# Release-commit checks. The tag must point at the exact release
+# commit; the native artifacts may come from an explicitly selected
+# source run at an ancestor (verified below and again in CI).
 BRANCH="$(git branch --show-current)"
 if [[ "$DRY_RUN" == "1" ]]; then
   if [[ "$BRANCH" != "main" ]]; then
@@ -185,26 +209,40 @@ else
   fi
 fi
 
-# A successful native-distribution run for this exact commit must exist
-# in real mode. The publish workflow downloads its five artifacts and
-# re-verifies the headSha independently.
-check_ci_run() {
-  command -v gh >/dev/null 2>&1 || return 1
-  gh auth status >/dev/null 2>&1 || return 1
-  local run_id
-  run_id="$(gh run list --workflow native-distribution.yml --commit "$HEAD_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null)" || return 1
-  [[ -n "$run_id" && "$run_id" != "null" ]] || return 1
-  echo "$run_id"
-}
-CI_RUN_ID="$(check_ci_run || true)"
-if [[ -n "$CI_RUN_ID" ]]; then
-  echo "Native-distribution CI run ${CI_RUN_ID} succeeded for ${HEAD_SHA}."
+# Explicit verified source-run selection. Real mode requires an
+# explicit successful native-distribution run ID; when one is supplied
+# (in either mode) verification is mandatory and fails closed. The
+# publish workflow downloads that run's five artifacts and re-verifies
+# independently before assembling anything.
+SOURCE_RUN_ID_EFFECTIVE="${SOURCE_RUN_ID_INPUT:-}"
+SOURCE_SHA_EFFECTIVE=""
+if [[ -n "$SOURCE_RUN_ID_EFFECTIVE" ]]; then
+  VERIFY_ARGS=(node scripts/verify-native-reuse.cjs --source-run-id "$SOURCE_RUN_ID_EFFECTIVE" --release-sha "$HEAD_SHA" --repo fox3000foxy/chelsea-core)
+  if [[ -n "$SOURCE_SHA_INPUT" ]]; then
+    VERIFY_ARGS+=(--source-sha "$SOURCE_SHA_INPUT")
+  fi
+  if ! VERIFY_OUT="$("${VERIFY_ARGS[@]}")"; then
+    fail "explicit native reuse verification failed for source run ${SOURCE_RUN_ID_EFFECTIVE} at release ${HEAD_SHA}. Refusing to reuse artifacts; dispatch a fresh native-distribution run at the release commit instead: gh workflow run native-distribution.yml --ref main"
+  fi
+  echo "$VERIFY_OUT"
+  SOURCE_SHA_EFFECTIVE="$(printf '%s\n' "$VERIFY_OUT" | sed -n 's/^source_sha=//p' | head -n 1)"
+  echo "Verified native source run ${SOURCE_RUN_ID_EFFECTIVE} at ${SOURCE_SHA_EFFECTIVE} for release ${HEAD_SHA}."
 else
   if [[ "$DRY_RUN" == "1" ]]; then
-    warn "no successful native-distribution run found for ${HEAD_SHA} via gh yet (not authenticated, still running, or not started). Real mode requires one; trigger it with: gh workflow run native-distribution.yml --ref main"
+    warn "no explicit source run supplied; dry run continues without reuse verification. Real mode requires --source-run-id <successful native-distribution run id> (for 0.1.1: --source-run-id 50512867211)."
   else
-    fail "no successful native-distribution run for exact commit ${HEAD_SHA}. Trigger and await it first: gh workflow run native-distribution.yml --ref main"
+    fail "real mode requires an explicit native source run: pass --source-run-id <id> (for 0.1.1: --source-run-id 50512867211). Refusing implicit selection."
   fi
+fi
+
+# Dispatch suffix carrying the explicit source run into publish.yml.
+if [[ -n "$SOURCE_RUN_ID_EFFECTIVE" ]]; then
+  SOURCE_DISPATCH_ARGS="-f source_run_id=${SOURCE_RUN_ID_EFFECTIVE}"
+else
+  SOURCE_DISPATCH_ARGS="-f source_run_id=<source-run-id>"
+fi
+if [[ -n "$SOURCE_SHA_EFFECTIVE" ]]; then
+  SOURCE_DISPATCH_ARGS="${SOURCE_DISPATCH_ARGS} -f source_sha=${SOURCE_SHA_EFFECTIVE}"
 fi
 
 if [[ "$DRY_RUN" == "1" ]]; then
@@ -213,9 +251,9 @@ if [[ "$DRY_RUN" == "1" ]]; then
   echo "npm versions are free (or flagged above), nothing was created or published."
   echo ""
   echo "Exact commands to perform the real release after listening validation:"
-  echo "  CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package"
-  echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=dry-run -f dry_run=true"
-  echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=publish -f dry_run=false"
+  echo "  CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package -- --source-run-id ${SOURCE_RUN_ID_EFFECTIVE:-<source-run-id>}"
+  echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=dry-run -f dry_run=true ${SOURCE_DISPATCH_ARGS}"
+  echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=publish -f dry_run=false ${SOURCE_DISPATCH_ARGS}"
   exit 0
 fi
 
@@ -232,5 +270,5 @@ fi
 
 echo ""
 echo "Done. This script never publishes to npm. Publish from CI with OIDC:"
-echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=dry-run -f dry_run=true"
-echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=publish -f dry_run=false"
+echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=dry-run -f dry_run=true ${SOURCE_DISPATCH_ARGS}"
+echo "  gh workflow run publish.yml --ref ${TAG} -f confirm=publish -f dry_run=false ${SOURCE_DISPATCH_ARGS}"

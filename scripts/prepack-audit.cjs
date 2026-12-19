@@ -12,7 +12,7 @@
  * pinned files themselves are GitHub release `models-v1` assets,
  * fetched on first use (see lib/models.cjs). Chelsea's own code is
  * MIT, Copyright (c) 2026 fox3000foxy (LICENSE); the template-derived
- * notice ships separately as LICENSE-MIT. This script verifies the
+ * notice ships in THIRD_PARTY_NOTICES.md. This script verifies the
  * whitelist against the actual tree before packing:
  *
  *   1. every required entry exists;
@@ -70,7 +70,6 @@ const REQUIRED = [
 	"index.d.ts",
 	"package.json",
 	"LICENSE",
-	"LICENSE-MIT",
 	"CREDITS.md",
 	"THIRD_PARTY_NOTICES.md",
 	"ORT-THIRD-PARTY-NOTICES.txt",
@@ -419,8 +418,8 @@ for (const entry of pkg.files || []) {
 
 // License gate (owner-confirmed 2026-12-19): Chelsea's own code is
 // MIT, Copyright (c) 2026 fox3000foxy (LICENSE, declared in
-// package.json). The template MIT notice ships separately as
-// LICENSE-MIT (required above) and covers only template-derived
+// package.json). The template MIT notice ships in
+// THIRD_PARTY_NOTICES.md and covers only template-derived
 // files; model-weight licenses live under models/licenses/. The gate
 // fails closed if any part of that arrangement drifts.
 if (pkg.license !== "MIT") {
@@ -439,13 +438,15 @@ if (pkg.license !== "MIT") {
 			);
 		}
 	}
-	const templatePath = path.join(root, "LICENSE-MIT");
+	const templatePath = path.join(root, "THIRD_PARTY_NOTICES.md");
 	if (
 		!fs.existsSync(templatePath) ||
-		!/itsrealfortune/.test(fs.readFileSync(templatePath, "utf8"))
+		!/MIT License\s+Copyright \(c\) 2026 itsrealfortune\s+Permission is hereby granted/.test(
+			fs.readFileSync(templatePath, "utf8"),
+		)
 	) {
 		problems.push(
-			"LICENSE-MIT (itsrealfortune template notice) missing or unexpected; it must ship alongside LICENSE",
+			"Template MIT notice missing or unexpected in THIRD_PARTY_NOTICES.md",
 		);
 	}
 }
@@ -514,7 +515,7 @@ console.log(
 		"caches/symlinks under packed paths, only the seven pinned built-in embeddings " +
 		"(.f32, SHA-256 verified) under embeddings/builtins/, no native binaries in the " +
 		"main tarball (platform optional packages carry them), MIT code license " +
-		"(LICENSE, Copyright 2026 fox3000foxy) + template MIT notice (LICENSE-MIT) + " +
+		"(LICENSE, Copyright 2026 fox3000foxy) + template MIT notice in " +
 		"THIRD_PARTY_NOTICES.md + ORT notices present, cross-platform main metadata " +
 		"with five exact-version platform optionalDependencies, no runtime dependencies.",
 );

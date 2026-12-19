@@ -27,7 +27,11 @@
  * Modes:
  *   node scripts/assemble-release.cjs --check-only
  *   node scripts/assemble-release.cjs --artifacts-dir DIR [--out release-dist]
- *       [--commit SHA] [--run-id ID]   (release mode, all five required)
+ *       [--commit SHA] [--run-id ID] [--source-sha SHA]
+ *       [--release-sha SHA] [--native-fingerprint FP]
+ *       (release mode, all five required; source and release SHAs
+ *       are both recorded in manifest.json when supplied, with
+ *       --commit kept as the legacy alias for the release SHA)
  *   node scripts/assemble-release.cjs --from-local-prebuilds [--out DIR]
  *       (local rehearsal only: packs whichever slots exist under the
  *       repo prebuilds/ directory, for pack-smoke and fresh-install
@@ -63,7 +67,6 @@ const TARGETS = [
 
 const NOTICE_FILES = [
 	"LICENSE",
-	"LICENSE-MIT",
 	"CREDITS.md",
 	"THIRD_PARTY_NOTICES.md",
 	"ORT-THIRD-PARTY-NOTICES.txt",
@@ -441,6 +444,14 @@ function main() {
 	}
 
 	const artifactsDir = flagValue(argv, "--artifacts-dir");
+	const releaseSha =
+		flagValue(argv, "--release-sha") ||
+		flagValue(argv, "--commit") ||
+		gitHead();
+	const sourceSha = flagValue(argv, "--source-sha") || null;
+	const sourceRunId =
+		flagValue(argv, "--run-id") || flagValue(argv, "--source-run-id") || null;
+	const nativeFingerprint = flagValue(argv, "--native-fingerprint") || null;
 	const localMode = argv.includes("--from-local-prebuilds");
 	if (!artifactsDir && !localMode) {
 		console.error(
@@ -589,8 +600,17 @@ function main() {
 		package: "chelsea-core",
 		version: pkg.version,
 		mode: artifactsDir ? "ci-artifacts" : "from-local-prebuilds",
-		commit: flagValue(argv, "--commit") || gitHead(),
-		ciRunId: flagValue(argv, "--run-id") || null,
+		// commit is the legacy name for the release SHA. sourceSha and
+		// sourceRunId identify the verified native-distribution run
+		// whose artifacts were reused (its head may be an ancestor of
+		// the release commit for packaging-only changes); both SHAs
+		// and the native fingerprint are recorded for audit.
+		commit: releaseSha,
+		releaseSha,
+		sourceSha,
+		sourceRunId,
+		nativeFingerprint,
+		ciRunId: sourceRunId,
 		artifactsDir: artifactsDir ? path.resolve(artifactsDir) : null,
 		tarballs: packed.map((item) => ({
 			name:
@@ -613,6 +633,12 @@ function main() {
 	fs.writeFileSync(path.join(outDir, "SHA256SUMS"), `${sums}\n`);
 	console.log(
 		`assembly OK: ${manifest.tarballs.length} tarballs in ${tarballDir} (zero .onnx in all tarballs)`,
+	);
+	console.log(
+		`release ${releaseSha}` +
+			(sourceSha
+				? ` from source ${sourceSha} (run ${sourceRunId || "unknown"}${nativeFingerprint ? `, native fingerprint ${nativeFingerprint}` : ""})`
+				: ""),
 	);
 	for (const t of manifest.tarballs)
 		console.log(`  ${t.sha256}  ${t.file} (${t.bytes} bytes)`);

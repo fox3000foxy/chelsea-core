@@ -223,7 +223,6 @@ function startFixtureServer() {
 			"package/models/licenses/Apache-2.0.txt",
 			"package/models/licenses/BSD-2-Clause-torchaudio.txt",
 			"package/LICENSE",
-			"package/LICENSE-MIT",
 			"package/CREDITS.md",
 			"package/THIRD_PARTY_NOTICES.md",
 			"package/ORT-THIRD-PARTY-NOTICES.txt",

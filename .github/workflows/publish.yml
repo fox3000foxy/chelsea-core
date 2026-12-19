@@ -5,17 +5,26 @@ name: Publish Package
 # annotated v<version> tag and this workflow must then be dispatched
 # explicitly from that tag ref:
 #
-#   gh workflow run publish.yml --ref v0.1.1 -f confirm=dry-run -f dry_run=true
-#   gh workflow run publish.yml --ref v0.1.1 -f confirm=publish -f dry_run=false
+#   gh workflow run publish.yml --ref v0.1.1 -f confirm=dry-run -f dry_run=true -f source_run_id=50512867211
+#   gh workflow run publish.yml --ref v0.1.1 -f confirm=publish -f dry_run=false -f source_run_id=50512867211
 #
-# Assembly is exact-commit and reproducible:
-#   1. checkout the dispatched commit and verify that the v<version>
-#      tag points at it (publish mode; dry-run only warns so the flow
-#      can be rehearsed before tagging);
-#   2. find the successful native-distribution run whose headSha is
-#      exactly that commit, and download its five chelsea-<tag>
-#      artifacts (linux-x64-glibc, linux-arm64-glibc, darwin-arm64,
-#      win32-x64, win32-arm64);
+# Assembly is reproducible and records both commits:
+#   1. checkout the dispatched release commit and verify that the
+#      v<version> tag points at it (publish mode; dry-run only warns
+#      so the flow can be rehearsed before tagging);
+#   2. verify the explicitly selected source run with
+#      scripts/verify-native-reuse.cjs (correct workflow, completed
+#      success, headSha matches the source SHA, source is the release
+#      commit or an ancestor of it, every changed file is in the
+#      exact reuse allowlist for this release, the native input
+#      fingerprint is unchanged, and package.json diffs are
+#      LICENSE-MIT removal only), then download its five
+#      chelsea-<tag> artifacts (linux-x64-glibc, linux-arm64-glibc,
+#      darwin-arm64, win32-x64, win32-arm64). For 0.1.1 the source is
+#      run 50512867211 at cafbd227ca6ea5c0f5a02bab14fd46135e5b1b1d and
+#      the five prebuilds are reused without recompilation; any
+#      native input change fails closed here instead. The assembled
+#      manifest.json records sourceSha, sourceRunId and releaseSha;
 #   3. assemble six tarballs with scripts/assemble-release.cjs (main
 #      JS shell plus five platform optional packages), auditing every
 #      staged slot, every SHA256SUMS, and every tarball file list.
@@ -47,6 +56,16 @@ on:
         required: true
         default: false
         type: boolean
+      source_run_id:
+        description: "Successful native-distribution run ID to reuse, verified explicitly (never latest-success)"
+        required: true
+        default: "50512867211"
+        type: string
+      source_sha:
+        description: "Optional expected head SHA of source_run_id (verified against the run when set)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -60,6 +79,10 @@ jobs:
       actions: read
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      source_sha: ${{ steps.verify.outputs.source_sha }}
+      source_run_id: ${{ steps.verify.outputs.source_run_id }}
+      release_sha: ${{ steps.verify.outputs.release_sha }}
+      native_fingerprint: ${{ steps.verify.outputs.native_fingerprint }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -159,25 +182,39 @@ jobs:
             echo "$assets" | grep -qx "$(printf '%s\t%s' "$f" "$size")" || { echo "::error::models-v1 is missing asset $f (${size} bytes) or its size differs from models/catalog.json - see docs/release-models.md"; exit 1; }
           done
 
-      - name: Find exact-commit native-distribution run and download artifacts
+      - name: Verify explicit reused native-distribution run
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [ -z "$SOURCE_RUN_ID" ]; then
+            echo "::error::source_run_id input is empty. Explicit selection is required; refusing implicit run lookup."
+            exit 1
+          fi
+          VERIFY_ARGS=(node scripts/verify-native-reuse.cjs --source-run-id "$SOURCE_RUN_ID" --release-sha "$HEAD_SHA" --repo "${{ github.repository }}")
+          if [ -n "$SOURCE_SHA" ]; then
+            VERIFY_ARGS+=(--source-sha "$SOURCE_SHA")
+          fi
+          "${VERIFY_ARGS[@]}"
+          echo "source verified for release $HEAD_SHA (see verify-native-reuse.cjs outputs above)"
+
+      - name: Download artifacts from verified source run
         id: download
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.verify.outputs.source_run_id }}
+          SOURCE_SHA: ${{ steps.verify.outputs.source_sha }}
         run: |
-          HEAD_SHA="$(git rev-parse HEAD)"
-          RUN_ID="$(gh run list --workflow native-distribution.yml --commit "$HEAD_SHA" --status success --limit 5 --json databaseId,headSha --jq '.[0].databaseId')"
-          RUN_SHA="$(gh run list --workflow native-distribution.yml --commit "$HEAD_SHA" --status success --limit 5 --json databaseId,headSha --jq '.[0].headSha')"
-          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "::error::No successful native-distribution run found for exact commit $HEAD_SHA. Run it first: gh workflow run native-distribution.yml --ref main"
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::Verified source run ID is empty; refusing to download artifacts."
             exit 1
           fi
-          if [ "$RUN_SHA" != "$HEAD_SHA" ]; then
-            echo "::error::Native-distribution run $RUN_ID headSha $RUN_SHA != $HEAD_SHA. Refusing non-exact-commit artifacts."
-            exit 1
-          fi
-          echo "Using native-distribution run $RUN_ID for commit $HEAD_SHA"
+          echo "Using native-distribution run $RUN_ID for source commit $SOURCE_SHA"
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-          echo "native-distribution run: $RUN_ID (commit $HEAD_SHA)" >> "$GITHUB_STEP_SUMMARY"
+          echo "native-distribution run: $RUN_ID (source commit $SOURCE_SHA)" >> "$GITHUB_STEP_SUMMARY"
           mkdir -p artifacts
           for tag in linux-x64-glibc linux-arm64-glibc darwin-arm64 win32-x64 win32-arm64; do
             gh run download "$RUN_ID" --name "chelsea-${tag}" --dir "artifacts/chelsea-${tag}"
@@ -187,11 +224,15 @@ jobs:
       - name: Assemble and audit release tarballs
         env:
           RUN_ID: ${{ steps.download.outputs.run_id }}
+          SOURCE_SHA: ${{ steps.verify.outputs.source_sha }}
+          RELEASE_SHA: ${{ steps.verify.outputs.release_sha }}
+          NATIVE_FINGERPRINT: ${{ steps.verify.outputs.native_fingerprint }}
         run: |
           HEAD_SHA="$(git rev-parse HEAD)"
-          node scripts/assemble-release.cjs --artifacts-dir artifacts --out release-dist --commit "$HEAD_SHA" --run-id "$RUN_ID"
+          node scripts/assemble-release.cjs --artifacts-dir artifacts --out release-dist --commit "$HEAD_SHA" --run-id "$RUN_ID" --source-sha "$SOURCE_SHA" --release-sha "$RELEASE_SHA" --native-fingerprint "$NATIVE_FINGERPRINT"
           ls -lh release-dist release-dist/tarballs
           cat release-dist/SHA256SUMS
+          cat release-dist/manifest.json
 
       - name: Upload assembled release tarballs
         uses: actions/upload-artifact@v4
@@ -229,10 +270,26 @@ jobs:
           path: release-dist
 
       - name: Verify tarball checksums and order
+        env:
+          EXPECTED_SOURCE_SHA: ${{ needs.assemble.outputs.source_sha }}
+          EXPECTED_SOURCE_RUN_ID: ${{ needs.assemble.outputs.source_run_id }}
+          EXPECTED_RELEASE_SHA: ${{ needs.assemble.outputs.release_sha }}
+          EXPECTED_NATIVE_FINGERPRINT: ${{ needs.assemble.outputs.native_fingerprint }}
         run: |
           ls -lh release-dist release-dist/tarballs
           (cd release-dist/tarballs && sha256sum -c ../SHA256SUMS)
           cat release-dist/manifest.json
+          node -e "
+            const m = require('./release-dist/manifest.json');
+            const problems = [];
+            if (m.sourceSha !== process.env.EXPECTED_SOURCE_SHA) problems.push('sourceSha ' + m.sourceSha + ' != ' + process.env.EXPECTED_SOURCE_SHA);
+            if (String(m.sourceRunId) !== String(process.env.EXPECTED_SOURCE_RUN_ID)) problems.push('sourceRunId ' + m.sourceRunId + ' != ' + process.env.EXPECTED_SOURCE_RUN_ID);
+            if (m.releaseSha !== process.env.EXPECTED_RELEASE_SHA) problems.push('releaseSha ' + m.releaseSha + ' != ' + process.env.EXPECTED_RELEASE_SHA);
+            if (m.commit !== process.env.EXPECTED_RELEASE_SHA) problems.push('commit ' + m.commit + ' != release ' + process.env.EXPECTED_RELEASE_SHA);
+            if (m.nativeFingerprint !== process.env.EXPECTED_NATIVE_FINGERPRINT) problems.push('nativeFingerprint mismatch');
+            if (problems.length) { console.error('::error::manifest source/release verification failed: ' + problems.join('; ')); process.exit(1); }
+            console.log('manifest source/release/fingerprint verification OK');
+          "
 
       # No npm token on either publish step below. npm detects the
       # GitHub OIDC environment and exchanges the id-token directly, and

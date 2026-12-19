@@ -22,6 +22,15 @@ name: Native distribution (phase 8)
 #     uploads nothing, and any failure other than the documented ORT
 #     blocker fails the job (and the summary) loudly.
 
+# Push and PR paths list native build inputs only. Packaging-only
+# files (package.json, platforms/**, assemble-release.cjs,
+# publish-package.sh, prepack-audit.cjs, publish.yml) are excluded so
+# a packaging-only commit does not start the five compile jobs. The
+# guard job below is defence in depth: this workflow file is listed
+# because its build steps are native inputs, so a trigger-only edit
+# to it still starts the workflow, and the guard then skips the
+# compile jobs when the changed workflow build segment and every
+# native input are unchanged. Manual workflow_dispatch always runs.
 on:
   workflow_dispatch:
   pull_request:
@@ -32,19 +41,13 @@ on:
       - 'scripts/stage-prebuild.sh'
       - 'scripts/fetch-deps.sh'
       - 'scripts/audit-artifacts.cjs'
-      - 'scripts/prepack-audit.cjs'
       - 'scripts/audit-models.cjs'
       - 'scripts/fetch-models.sh'
       - 'scripts/audit-wheel.py'
       - '.gitattributes'
       - 'models/catalog.json'
       - 'models/LICENSES.md'
-      - 'package.json'
       - '.github/workflows/native-distribution.yml'
-      - '.github/workflows/publish.yml'
-      - 'platforms/**'
-      - 'scripts/assemble-release.cjs'
-      - 'scripts/publish-package.sh'
   push:
     branches: [main]
     paths:
@@ -54,19 +57,13 @@ on:
       - 'scripts/stage-prebuild.sh'
       - 'scripts/fetch-deps.sh'
       - 'scripts/audit-artifacts.cjs'
-      - 'scripts/prepack-audit.cjs'
       - 'scripts/audit-models.cjs'
       - 'scripts/fetch-models.sh'
       - 'scripts/audit-wheel.py'
       - '.gitattributes'
       - 'models/catalog.json'
       - 'models/LICENSES.md'
-      - 'package.json'
       - '.github/workflows/native-distribution.yml'
-      - '.github/workflows/publish.yml'
-      - 'platforms/**'
-      - 'scripts/assemble-release.cjs'
-      - 'scripts/publish-package.sh'
 
 permissions:
   contents: read
@@ -75,7 +72,44 @@ env:
   ORT_VERSION: "1.32.0"
 
 jobs:
+  guard:
+    name: Native input guard
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    steps:
+      - name: Checkout repository (full history for diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Skip compile jobs for packaging-only changes
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before || github.event.pull_request.base.sha || '' }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "Manual dispatch always runs the native build."
+            exit 0
+          fi
+          case "$BEFORE_SHA" in
+            ""|0000000000000000000000000000000000000000)
+              echo "should_run=true" >> "$GITHUB_OUTPUT"
+              echo "No usable before SHA; failing open to a native build (safe direction)."
+              exit 0
+              ;;
+          esac
+          if ! node scripts/verify-native-reuse.cjs --native-changes "$BEFORE_SHA" "$AFTER_SHA"; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Native input guard could not diff $BEFORE_SHA..$AFTER_SHA; running the native build (safe direction)."
+          fi
+
   native:
+    needs: guard
+    if: needs.guard.outputs.should_run == 'true'
     name: ${{ matrix.tag }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -305,6 +339,8 @@ jobs:
           retention-days: 14
 
   android:
+    needs: guard
+    if: needs.guard.outputs.should_run == 'true'
     name: android-arm64 (diagnostic, blocked)
     runs-on: ubuntu-latest
     # Explicit unsupported status, never a hidden failure: the job
@@ -347,16 +383,29 @@ jobs:
 
   summary:
     name: Distribution matrix summary
-    needs: [native, android]
+    needs: [guard, native, android]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Report matrix status (never upgrades CI-only to verified)
         env:
+          GUARD_RESULT: ${{ needs.guard.result }}
+          SHOULD_RUN: ${{ needs.guard.outputs.should_run }}
           NATIVE_RESULT: ${{ needs.native.result }}
           ANDROID_RESULT: ${{ needs.android.result }}
           ANDROID_STATUS: ${{ needs.android.outputs.status }}
         run: |
+          echo "guard result: $GUARD_RESULT (should_run: ${SHOULD_RUN:-<unset>})"
+          if [ "$GUARD_RESULT" != "success" ]; then
+            echo "::error::native input guard result is '$GUARD_RESULT', expected 'success'"
+            exit 1
+          fi
+          if [ "$SHOULD_RUN" = "false" ]; then
+            test "$NATIVE_RESULT" = "skipped" || { echo "::error::packaging-only skip requires native result 'skipped', got '$NATIVE_RESULT'"; exit 1; }
+            test "$ANDROID_RESULT" = "skipped" || { echo "::error::packaging-only skip requires android result 'skipped', got '$ANDROID_RESULT'"; exit 1; }
+            echo "summary OK: packaging-only change; native compile jobs skipped by guard (no artifacts built)."
+            exit 0
+          fi
           echo "native matrix result: $NATIVE_RESULT"
           echo "android diagnostic result: $ANDROID_RESULT (explicit status: ${ANDROID_STATUS:-<unset>})"
           echo "Artifacts are CI builds only; publication remains gated (publish.yml)."

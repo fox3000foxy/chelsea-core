@@ -2,7 +2,7 @@
 
 Thanks for contributing to Chelsea Core.
 
-<!-- Adapted from itsrealfortune/module-template CONTRIBUTING.md (MIT — see LICENSE-MIT). -->
+<!-- Adapted from itsrealfortune/module-template CONTRIBUTING.md (MIT, see THIRD_PARTY_NOTICES.md). -->
 
 ## Development Setup
 

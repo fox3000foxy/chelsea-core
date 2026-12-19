@@ -24,7 +24,6 @@
 		"prebuilds/linux-arm64-glibc/",
 		"index.cjs",
 		"LICENSE",
-		"LICENSE-MIT",
 		"CREDITS.md",
 		"THIRD_PARTY_NOTICES.md",
 		"ORT-THIRD-PARTY-NOTICES.txt"

@@ -1,4 +1,4 @@
-# Adapted from itsrealfortune/module-template (MIT — see LICENSE-MIT).
+# Adapted from itsrealfortune/module-template (MIT, see THIRD_PARTY_NOTICES.md).
 name: Bug report
 description: Report a reproducible problem
 labels: [bug]

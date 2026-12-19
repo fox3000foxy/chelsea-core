@@ -1,6 +1,6 @@
 # Code of Conduct
 
-<!-- Adapted from itsrealfortune/module-template CODE_OF_CONDUCT.md (MIT — see LICENSE-MIT). -->
+<!-- Adapted from itsrealfortune/module-template CODE_OF_CONDUCT.md (MIT, see THIRD_PARTY_NOTICES.md). -->
 
 ## Our Pledge
 

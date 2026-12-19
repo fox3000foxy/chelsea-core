@@ -403,7 +403,7 @@ Facts (not legal advice):
 - Chelsea still has **no project license selected**, and
   `package.json`/`pyproject.toml` deliberately declare none; the
   template MIT text covers only template-derived files
-  (`LICENSE-MIT`, `CREDITS.md`). Everything else pinned is
+  (`THIRD_PARTY_NOTICES.md`, `CREDITS.md`). Everything else pinned is
   redistributable with notices retained (ONNX Runtime MIT;
   pocketfft BSD-style; RNNoise BSD 3-clause; libsamplerate BSD), and
   model weights remain unbundled. The seven built-in embeddings ship
@@ -447,20 +447,32 @@ inference runs on Windows/macOS/Linux-arm64 (the model-backed Node
 suite runs on Linux x64 in the test battery).
 
 Release assembly (0.1.1): `.github/workflows/publish.yml` is manual
-only (`workflow_dispatch` with `confirm` and `dry_run` inputs). In
-publish mode it verifies that tag `v<version>` points at the
-dispatched commit, finds the successful native-distribution run whose
-`headSha` is exactly that commit, downloads its five
-`chelsea-<tag>` artifacts, and runs
+only (`workflow_dispatch` with `confirm`, `dry_run`, `source_run_id`
+and optional `source_sha` inputs). In publish mode it verifies that
+tag `v<version>` points at the dispatched release commit, verifies
+the explicitly selected native-distribution source run with
+`scripts/verify-native-reuse.cjs` (correct workflow, completed
+success, source SHA is the release commit or an ancestor of it,
+exact changed-file allowlist, unchanged native input fingerprint,
+package.json diffs limited to LICENSE-MIT removal), downloads its
+five `chelsea-<tag>` artifacts, and runs
 `scripts/assemble-release.cjs --artifacts-dir artifacts` to pack and
-audit the six tarballs. It then publishes the five platform packages
-first and the main package last via npm OIDC trusted publishing (no
-`NODE_AUTH_TOKEN` anywhere in the workflow). `dry_run=true` with
-`confirm=dry-run` runs the identical assembly and audit plus
-`npm publish --dry-run` for every tarball, and publishes nothing.
-`scripts/publish-package.sh --dry-run` rehearses the local half of
-this flow (clean tree, contract, pack audit, duplicate tag and
-already-published checks) without creating a tag or release.
+audit the six tarballs. The manifest records both source and
+release SHAs. For 0.1.1 the source run is 50512867211 at
+`cafbd227ca6ea5c0f5a02bab14fd46135e5b1b1d`; the five prebuilds are
+reused without recompilation, and any native input change fails
+closed and requires a fresh native-distribution dispatch. It then
+publishes the five platform packages first and the main package
+last via npm OIDC trusted publishing (no `NODE_AUTH_TOKEN` anywhere
+in the workflow). `dry_run=true` with `confirm=dry-run` runs the
+identical assembly and audit plus `npm publish --dry-run` for every
+tarball, and publishes nothing.
+`scripts/publish-package.sh --dry-run --source-run-id 50512867211`
+rehearses the local half of this flow (clean tree, contract, pack
+audit, duplicate tag, already-published and verified-reuse checks)
+without creating a tag or release. The native-distribution push
+and PR paths list native inputs only, and its guard job skips the
+compile matrix for packaging-only diffs.
 
 ## Phase 8 local validation (2026-12-19, this host)
 

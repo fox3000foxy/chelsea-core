@@ -20,8 +20,7 @@ CI workflows, lint/format configuration, contributing/security documents
 and the release script in this repository are adapted from
 **itsrealfortune/module-template** at commit `6d6c39b`
 (https://github.com/itsrealfortune/module-template), MIT License,
-Copyright (c) 2026 itsrealfortune. The full MIT text is kept separately
-as `LICENSE-MIT` (and included in the npm tarball) so that it applies
+Copyright (c) 2026 itsrealfortune. The full MIT text is included in `THIRD_PARTY_NOTICES.md` (shipped in npm) and applies
 only to the template-derived files. Chelsea's own code is separately
 MIT-licensed to fox3000foxy in `LICENSE` (owner-confirmed 2026-12-19);
 neither license covers the model weights. Adaptations: publication in

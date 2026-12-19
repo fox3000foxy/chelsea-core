@@ -1,6 +1,6 @@
 # Security Policy
 
-<!-- Adapted from itsrealfortune/module-template SECURITY.md (MIT — see LICENSE-MIT). -->
+<!-- Adapted from itsrealfortune/module-template SECURITY.md (MIT, see THIRD_PARTY_NOTICES.md). -->
 
 ## Supported Versions
 

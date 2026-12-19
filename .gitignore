@@ -29,7 +29,7 @@ node_modules/
 # Phase 8: staged platform-wheel native libraries (local build artifacts)
 /python/chelsea_core/_native/
 
-# --- adapted from itsrealfortune/module-template .gitignore (MIT — see LICENSE-MIT) ---
+# --- adapted from itsrealfortune/module-template .gitignore (MIT, see THIRD_PARTY_NOTICES.md) ---
 
 # output
 out

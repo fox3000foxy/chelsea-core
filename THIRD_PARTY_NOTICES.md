@@ -9,9 +9,7 @@ weight license in `models/LICENSES.md` never licenses Chelsea code.
 Project-license status (owner-confirmed 2026-12-19): Chelsea's own
 code is **MIT, Copyright (c) 2026 fox3000foxy** — see `LICENSE`
 (declared as `"license": "MIT"` in `package.json`; the prepack audit
-fails closed if either drifts). `LICENSE-MIT` (module-template,
-itsrealfortune) covers only template-derived files and ships
-alongside. Publication remains a deliberate manual step requiring
+fails closed if either drifts). The module-template MIT notice below covers only template-derived files. Publication remains a deliberate manual step requiring
 explicit acknowledgement (`scripts/publish-package.sh`,
 `docs/release-models.md`) — a process gate, not an open license
 question.
@@ -193,8 +191,29 @@ model-weight licenses above or by any Chelsea code license.
 ## Template tooling
 
 CI/lint/publish scaffolding adapted from itsrealfortune/module-template
-(MIT, Copyright (c) 2026 itsrealfortune); full text in `LICENSE-MIT`,
-covering template-derived files only. See `CREDITS.md`.
+(MIT, Copyright (c) 2026 itsrealfortune), covering template-derived files only. See `CREDITS.md`.
+
+MIT License
+
+Copyright (c) 2026 itsrealfortune
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## System libraries (CLI only, not in the npm package)
 

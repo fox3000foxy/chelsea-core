@@ -1,6 +1,6 @@
 /**
  * ESLint flat config for chelsea-core, adapted from
- * itsrealfortune/module-template (MIT, see LICENSE-MIT).
+ * itsrealfortune/module-template (MIT, see THIRD_PARTY_NOTICES.md).
  *
  * Chelsea is a CommonJS package (`lib/*.cjs`), so the language options
  * use Node globals instead of the template's browser globals, the

@@ -76,28 +76,47 @@ node -e "const {ChelseaSync, loadBuiltinEmbedding} = require('./lib/index.cjs');
 Publishing never happens from a developer machine. The release script
 only validates the exact commit, creates the annotated tag, creates
 the GitHub release, and prints the dispatch commands. The publish
-workflow then assembles the six tarballs from the CI artifacts built
-for that exact commit and publishes them via OIDC trusted publishing
-with no npm token. The five platform packages publish first and the
-main package publishes last.
+workflow then assembles the six tarballs from the CI artifacts of an
+explicitly selected native-distribution source run and publishes
+them via OIDC trusted publishing with no npm token. The five
+platform packages publish first and the main package publishes last.
+
+For 0.1.1 the five native prebuilds are reused from successful run
+50512867211 at cafbd227ca6ea5c0f5a02bab14fd46135e5b1b1d without
+recompilation. `scripts/verify-native-reuse.cjs` (called by both
+`scripts/publish-package.sh` and `publish.yml`) fails closed unless
+that run is a completed success of the native-distribution workflow
+at the claimed source SHA, the source SHA is the release commit or
+an ancestor of it, every changed file is in the exact reuse
+allowlist for this release, the native input fingerprint (engine,
+lib, python, staging scripts, platform loaders, workflow build
+segment) is unchanged, and the package.json diffs remove only the
+LICENSE-MIT files entry. Any native input change requires a fresh
+native-distribution dispatch at the release commit instead. The
+assembled manifest records both `sourceSha`/`sourceRunId` and
+`releaseSha` plus the fingerprint. Owner listening validation and
+npm OIDC trusted-publisher bootstrap for the six packages are still
+pending at the time of the dry run, so no real publication happens
+yet.
 
 ```sh
 # Local rehearsal. Creates nothing (no tag, no release, no publish):
-bash scripts/publish-package.sh --dry-run
+bash scripts/publish-package.sh --dry-run --source-run-id 50512867211
 npm run pack:check
 CHELSEA_MODELS_SILENT=1 node scripts/pack-smoke.cjs   # pack, install and inference rehearsal
 
-# Real release. Requires a clean tree on main at origin/main, a
-# successful native-distribution run for that exact commit, the
-# models-v1 assets above, and trusted-publishing configuration for
-# all six npm packages (see blockers below):
-CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package
+# Real release. Requires a clean tree on main at origin/main, the
+# explicit verified source run below (or a fresh successful
+# native-distribution run at the release commit), the models-v1
+# assets above, and trusted-publishing configuration for all six npm
+# packages (see blockers below):
+CHELSEA_PUBLISH_GATE=acknowledged npm run publish-package -- --source-run-id 50512867211
 
 # That pushes tag v0.1.1 and creates GitHub release v0.1.1. Then
 # rehearse in CI, listen to the validation renders, and only then
 # dispatch the real publish from the tag ref:
-gh workflow run publish.yml --ref v0.1.1 -f confirm=dry-run -f dry_run=true
-gh workflow run publish.yml --ref v0.1.1 -f confirm=publish -f dry_run=false
+gh workflow run publish.yml --ref v0.1.1 -f confirm=dry-run -f dry_run=true -f source_run_id=50512867211
+gh workflow run publish.yml --ref v0.1.1 -f confirm=publish -f dry_run=false -f source_run_id=50512867211
 
 # Equivalent without gh: GitHub Actions, Publish Package workflow,
 # run workflow from tag v0.1.1, confirm=publish, dry_run=false.
