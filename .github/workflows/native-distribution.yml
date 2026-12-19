@@ -166,10 +166,20 @@ jobs:
             if [ -z "$WANT" ] || [ "$GOT" != "$WANT" ]; then
               echo "::error::Node headers sha256 mismatch (got $GOT, want ${WANT:-<none>})" >&2; exit 1
             fi
-            tar xzf "$RUNNER_TEMP/node-headers.tar.gz" -C "$NODE_ROOT" --strip-components=1
+            # GNU tar in Git Bash treats a 'D:\...' argument as a
+            # remote host ('Cannot connect to D: resolve failed', run
+            # 50508919561). Hand tar MSYS paths (/d/...); curl/mkdir
+            # accept the native Windows form fine.
+            HEADERS_TGZ="$RUNNER_TEMP/node-headers.tar.gz"
+            NODE_ROOT_MSYS="$NODE_ROOT"
+            if command -v cygpath >/dev/null 2>&1; then
+              HEADERS_TGZ="$(cygpath "$HEADERS_TGZ")"
+              NODE_ROOT_MSYS="$(cygpath "$NODE_ROOT")"
+            fi
+            tar xzf "$HEADERS_TGZ" -C "$NODE_ROOT_MSYS" --strip-components=1
             mkdir -p "$NODE_ROOT/lib"
             curl -fsSL -o "$NODE_ROOT/lib/node.lib" "https://nodejs.org/dist/${NODE_VER}/win-${NODE_ARCH}/node.lib"
-            [ -f "$NODE_ROOT/include/node/node_api.h" ] || { echo "::error::node_api.h missing after headers extraction" >&2; exit 1; }
+            [ -f "$NODE_ROOT_MSYS/include/node/node_api.h" ] || { echo "::error::node_api.h missing after headers extraction" >&2; exit 1; }
             # Git Bash reports MSYS paths (/c/...); native cmake.exe
             # needs a Windows path. Convert when cygpath exists.
             if command -v cygpath >/dev/null 2>&1; then NODE_ROOT="$(cygpath -m "$NODE_ROOT")"; fi
