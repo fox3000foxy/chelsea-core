@@ -1,0 +1,11 @@
+# Source-distribution contents for the local chelsea-core Python package.
+# The wheel itself contains only the chelsea_core package (see pyproject.toml).
+include README.md
+include pyproject.toml
+recursive-include examples *.py
+recursive-include scripts *.py
+recursive-include tests *.py
+global-exclude *.py[cod]
+global-exclude *~
+prune chelsea_core.egg-info
+prune build

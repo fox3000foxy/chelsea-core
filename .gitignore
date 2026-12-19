@@ -15,6 +15,11 @@ node_modules/
 /prebuilds/
 *.tgz
 
+# Python package (python/): local wheel/sdist/install build artifacts
+/python/build/
+/python/dist/
+*.egg-info/
+
 # --- adapted from itsrealfortune/module-template .gitignore (MIT — see LICENSE-MIT) ---
 
 # output

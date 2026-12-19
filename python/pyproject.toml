@@ -1,0 +1,42 @@
+# Chelsea Core -- Python package (local investigation build; NOT published).
+#
+# No project license has been selected (see ROADMAP.md dependency audit),
+# so this file deliberately declares no `license` field -- mirroring the
+# Node package.json. Do not publish until that audit is resolved.
+#
+# Zero runtime dependencies: the package is stdlib-only (ctypes +
+# asyncio). Building locally needs setuptools + wheel (no network with
+# --no-build-isolation when they are already installed):
+#
+#   /usr/bin/python3 -m pip wheel --no-build-isolation --no-deps \
+#       -w "$TMPDIR/chelsea-py-wheel" python/
+#   /usr/bin/python3 -m pip install --no-deps --target "$TMPDIR/chelsea-py-inst" \
+#       "$TMPDIR/chelsea-py-wheel"/*.whl
+#
+# Run tests without installing (stdlib unittest, no pytest needed):
+#
+#   PYTHONPATH=python python3 -m unittest discover -s python/tests -v
+#   CHELSEA_LIB=<libchelsea.so.2> CHELSEA_TEST_MODELS=<models> \
+#       PYTHONPATH=python python3 -m unittest discover -s python/tests -v
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chelsea-core"
+version = "0.1.0"
+description = "Python (ctypes) binding for the Chelsea Core 48 kHz voice-conversion engine: sync/async streaming and offline WAV conversion over the chelsea_audio_* C ABI. Standalone local package; not published (no project license selected yet)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/fox3000foxy/chelsea-core"
+
+[tool.setuptools]
+packages = ["chelsea_core"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+chelsea_core = []
