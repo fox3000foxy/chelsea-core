@@ -32,9 +32,9 @@ public final class ChelseaHostMain {
         return x;
     }
 
-    public static void main(String[] args) {
-        if (args.length != 1) {
-            System.err.println("Usage: ChelseaHostMain <models-dir>");
+    public static void main(String[] args) throws Exception {
+        if (args.length < 1 || args.length > 2) {
+            System.err.println("Usage: ChelseaHostMain <models-dir> [workdir]");
             System.exit(2);
         }
         String models = args[0];
@@ -70,6 +70,34 @@ public final class ChelseaHostMain {
             check(ChelseaNative.nativeRegisterEmbedding(h, "dup", synthetic(dim), false) == -4,
                   "dup without overwrite rejected");
             check(ChelseaNative.nativeRemoveEmbedding(h, "dup") == 0, "remove dup");
+
+            // Phase 7: embedding file loader (synthetic file only).
+            if (args.length == 2) {
+                java.io.File dir = new java.io.File(args[1]);
+                dir.mkdirs();
+                java.io.File f = new java.io.File(dir, "synthetic.f32");
+                float[] vals = new float[dim];
+                for (int i = 0; i < dim; i++) vals[i] = i * 0.001f - 0.128f;
+                java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(dim * 4)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                for (float v : vals) buf.putFloat(v);
+                java.nio.file.Files.write(f.toPath(), buf.array());
+                String[] info = ChelseaNative.nativeInspectEmbeddingFile(f.getAbsolutePath());
+                check(info != null && info.length == 3 && "256".equals(info[1]) && "1024".equals(info[2]),
+                      "inspect synthetic.f32: " + java.util.Arrays.toString(info));
+                float[] loaded = ChelseaNative.nativeLoadEmbeddingFile(f.getAbsolutePath());
+                check(loaded.length == dim && loaded[10] == vals[10], "load synthetic.f32 values");
+                check(ChelseaNative.nativeRegisterEmbeddingFile(
+                          h, "from-file", f.getAbsolutePath(), info[0], false) == 0,
+                      "registerEmbeddingFile with pin");
+                check(ChelseaNative.nativeEmbeddingExists(h, "from-file") == 1, "from-file exists");
+                check(ChelseaNative.nativeRegisterEmbeddingFile(
+                          h, "bad-pin", f.getAbsolutePath(),
+                          "0000000000000000000000000000000000000000000000000000000000000000", false) == -1,
+                      "bad sha pin rejected");
+                check(ChelseaNative.nativeEmbeddingExists(h, "bad-pin") == 0, "bad-pin not registered");
+                check(ChelseaNative.nativeRemoveEmbedding(h, "from-file") == 0, "remove from-file");
+            }
 
             // Configure validation.
             check(ChelseaNative.nativeConfigure(h, 0, 8, 4, 0, true, true, true, 1f, 1f) == -1,

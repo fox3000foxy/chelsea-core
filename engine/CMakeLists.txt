@@ -111,6 +111,7 @@ endif()
 
 add_library(chelsea SHARED
     src/api.cpp
+    src/embedding_catalog.cpp
     src/rnnoise.cpp
 )
 
@@ -208,3 +209,9 @@ install(TARGETS test_registry RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # Synthetic ISTFT round-trip (no fixture files required).
 add_executable(test_istft_synthetic tests/test_istft_synthetic.cpp)
 target_link_libraries(test_istft_synthetic PRIVATE chelsea_dsp)
+
+# Embedding catalog/loader test (synthetic files only, no models needed).
+add_executable(test_embedding_catalog tests/test_embedding_catalog.cpp)
+target_include_directories(test_embedding_catalog PRIVATE include)
+target_link_libraries(test_embedding_catalog PRIVATE chelsea)
+target_compile_definitions(test_embedding_catalog PRIVATE CHELSEA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

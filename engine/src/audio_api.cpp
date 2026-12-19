@@ -1,6 +1,7 @@
 #include "chelsea.h"
 #include "chelsea_audio.h"
 #include "audio_pipeline.hpp"
+#include "embedding_catalog.hpp"
 #include "embedding_registry.hpp"
 
 #include <cmath>
@@ -266,6 +267,22 @@ int chelsea_audio_embedding_select(chelsea_audio_handle* h, const char* name) {
         h->registry.set_selected(name);
         h->ended = false;
         h->output.clear();
+    });
+}
+
+int chelsea_audio_embedding_register_file(
+    chelsea_audio_handle* h, const char* name, const char* path,
+    const char* expected_sha256, int overwrite
+) {
+    return protect_audio([&] {
+        check(h);
+        check(path, "Embedding file path must not be null");
+        chelsea_abi::EmbeddingCatalogEntry entry;
+        entry.id = name ? name : "";
+        entry.file = path;
+        entry.sha256 = expected_sha256 ? expected_sha256 : "";
+        entry.dim = kSpeakerEmbeddingDim;
+        chelsea_abi::register_embedding_file(h->registry, entry, overwrite != 0);
     });
 }
 

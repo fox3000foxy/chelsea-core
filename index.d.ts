@@ -204,6 +204,23 @@ export interface ChelseaHandle {
 	 * @throws ChelseaError NOT_FOUND for unknown names.
 	 */
 	selectEmbedding(name: string): Promise<void> | void;
+	/**
+	 * Load an embedding file (.f32 raw f32le or restricted .npy) from
+	 * disk and register it under `name`. The native core validates
+	 * dimension, finiteness, and the optional sha256 pin; no voice
+	 * assets are bundled (see docs/embeddings.md).
+	 *
+	 * @param name Catalog-style id ([a-z0-9][a-z0-9._-]{0,63}).
+	 * @param file Path to a `.f32` or `.npy` embedding file.
+	 * @param options Optional sha256 pin and overwrite flag.
+	 * @returns Nothing.
+	 * @throws ChelseaError on bad file/dim/sha or duplicate name.
+	 */
+	registerEmbeddingFile(
+		name: string,
+		file: string,
+		options?: RegisterEmbeddingFileOptions,
+	): Promise<void> | void;
 
 	/**
 	 * Idempotent. Releases the native handle exactly once.
@@ -326,6 +343,17 @@ export class Chelsea implements ChelseaHandle {
 	 * @returns Nothing; rejects NOT_FOUND if unknown.
 	 */
 	selectEmbedding(name: string): Promise<void>;
+	/**
+	 * @param name Catalog-style id.
+	 * @param file Path to a `.f32`/`.npy` embedding file.
+	 * @param options Optional sha256 pin / overwrite.
+	 * @returns Nothing; rejects on bad file/sha or duplicate name.
+	 */
+	registerEmbeddingFile(
+		name: string,
+		file: string,
+		options?: RegisterEmbeddingFileOptions,
+	): Promise<void>;
 
 	/**
 	 * Idempotent. Waits for queued calls to settle, then destroys the
@@ -440,6 +468,18 @@ export class ChelseaSync implements ChelseaHandle {
 	 * @throws ChelseaError NOT_FOUND for unknown names.
 	 */
 	selectEmbedding(name: string): void;
+	/**
+	 * @param name Catalog-style id.
+	 * @param file Path to a `.f32`/`.npy` embedding file.
+	 * @param options Optional sha256 pin / overwrite.
+	 * @returns Nothing.
+	 * @throws ChelseaError on bad file/sha or duplicate name.
+	 */
+	registerEmbeddingFile(
+		name: string,
+		file: string,
+		options?: RegisterEmbeddingFileOptions,
+	): void;
 
 	/**
 	 * Idempotent. Releases the native handle exactly once.
@@ -514,6 +554,105 @@ export function getAbiVersion(addonOverride?: string | ChelseaOptions): number;
  * @returns Finite synthetic embedding of length `dim`.
  */
 export function syntheticEmbedding(dim?: number): Float32Array;
+
+// =========================================================================
+// Phase 7: optional embedding catalog / file loader
+// =========================================================================
+
+/** Options for `registerEmbeddingFile` on Chelsea/ChelseaSync. */
+export interface RegisterEmbeddingFileOptions {
+	/** Optional 64-char lowercase hex SHA-256 pin for the file bytes. */
+	sha256?: string;
+	/** Replace an existing registry entry when true. */
+	overwrite?: boolean;
+}
+
+/** One validated catalog entry (see docs/embeddings.md). */
+export interface EmbeddingCatalogEntry {
+	id: string;
+	file: string;
+	resolvedPath: string;
+	engine: "meanvc2";
+	dim: number;
+	sha256: string | null;
+	license: string | null;
+	source: string | null;
+}
+
+/** Validated embedding catalog manifest. */
+export interface EmbeddingCatalog {
+	schemaVersion: number;
+	baseDir: string;
+	entries: EmbeddingCatalogEntry[];
+}
+
+/** File facts returned by loading/inspecting one embedding file. */
+export interface LoadedEmbeddingFile {
+	values: Float32Array;
+	dim: number;
+	bytes: number;
+	sha256: string;
+}
+
+/** File facts returned by inspecting (without values) one embedding file. */
+export interface EmbeddingFileInfo {
+	dim: number;
+	bytes: number;
+	sha256: string;
+}
+
+/** Per-entry summary returned by `loadEmbeddingCatalog` (no values). */
+export interface RegisteredEmbeddingSummary {
+	id: string;
+	file: string;
+	engine: string;
+	dim: number;
+	sha256: string;
+	license: string | null;
+	source: string | null;
+}
+
+/** Options for `loadEmbeddingCatalog`. */
+export interface LoadEmbeddingCatalogOptions {
+	overwrite?: boolean;
+	requireSha256?: boolean;
+	expectedDim?: number;
+}
+
+/**
+ * Parse + validate an embedding catalog manifest without registering
+ * anything. Entry files are resolved against `baseDir`.
+ */
+export function parseEmbeddingCatalog(
+	input: string | Buffer | object,
+	baseDir?: string,
+	options?: { expectedDim?: number },
+): EmbeddingCatalog;
+
+/**
+ * Load + validate one embedding file (`.f32` raw f32le or restricted
+ * `.npy`) in pure JavaScript.
+ */
+export function loadEmbeddingFile(
+	file: string,
+	options?: { expectedDim?: number },
+): LoadedEmbeddingFile;
+
+/** Inspect one embedding file (fully validated, values discarded). */
+export function inspectEmbeddingFile(
+	file: string,
+	options?: { expectedDim?: number },
+): EmbeddingFileInfo;
+
+/**
+ * Load a JSON embedding catalog and register every entry on `handle`.
+ * All files/hashes are validated before the first registration.
+ */
+export function loadEmbeddingCatalog(
+	handle: ChelseaHandle,
+	catalogPath: string,
+	options?: LoadEmbeddingCatalogOptions,
+): Promise<{ ids: string[]; entries: RegisteredEmbeddingSummary[] }>;
 
 // =========================================================================
 // Phase 5: Web Streams adapters + offline WAV conversion

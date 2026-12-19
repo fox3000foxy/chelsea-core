@@ -4,6 +4,8 @@
 *.onnx
 *.weights
 *.f32
+*.npy
+*.npz
 *.so
 *.dll
 *.dylib

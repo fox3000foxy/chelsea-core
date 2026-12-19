@@ -210,6 +210,31 @@ class AsyncChelseaHandle:
             self._ensure_open()
             await asyncio.to_thread(self._handle.reset)
 
+    async def register_embedding(self, name: str, values: Any, overwrite: bool = False) -> None:
+        """Register an in-memory embedding in a worker thread (serialized)."""
+        self._ensure_open()
+        async with self._lock:
+            self._ensure_open()
+            await asyncio.to_thread(self._handle.register_embedding, name, values, overwrite)
+
+    async def register_embedding_file(
+        self,
+        name: str,
+        path: Any,
+        sha256: str | None = None,
+        overwrite: bool = False,
+    ) -> None:
+        """Load + register an embedding file in a worker thread (serialized).
+
+        Delegates to the sync handle's ``register_embedding_file``
+        (shared C++ loader; see ``docs/embeddings.md``).
+        """
+        self._ensure_open()
+        async with self._lock:
+            self._ensure_open()
+            await asyncio.to_thread(
+                self._handle.register_embedding_file, name, path, sha256, overwrite)
+
     async def close(self) -> None:
         """Idempotent close: drain in-flight work, then destroy natively."""
         if self._closing is not None:

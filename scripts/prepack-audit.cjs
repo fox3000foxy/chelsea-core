@@ -36,6 +36,7 @@ const REQUIRED = [
 	"lib/errors.cjs",
 	"lib/stream.cjs",
 	"lib/wav.cjs",
+	"lib/embeddings.cjs",
 	"index.d.ts",
 	"package.json",
 	"LICENSE-MIT",

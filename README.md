@@ -10,7 +10,7 @@ The goal is to provide a reusable streaming inference and audio processing libra
 
 ## Status
 
-Early development. The engine has been renamed Voracle → Chelsea (project, `libchelsea`, C ABI `chelsea_*`/`chelsea_audio_*`, headers `chelsea.h`/`chelsea_audio.h`/`chelsea_nr.h`, `chelsea-cli`, `chelsea_node.node`, Node `Chelsea` class, CMake options `CHELSEA_BUILD_*`, env vars `CHELSEA_START_BLOCK`/`CHELSEA_CROSSFADE_MS`, C++ namespace `chelsea::`); inference/DSP behavior is unchanged (see validation below). Phase 2 stabilized the C ABI as **versioned ABI v1** (`CHELSEA_ABI_VERSION_*` / `chelsea_abi_version()`), documented ownership/error/lifecycle/thread-safety contracts in the headers, and added a per-handle **embedding registry** (`register/exists/count/list/get/selected/select/remove`) with dimension + finite-value validation, plus Python (ctypes) and Kotlin/JNI bindings with the same semantics (see "C ABI" and "Bindings" below). Phase 3 turned the Node binding into a standalone local npm package **`chelsea-core`** (repo root; async + sync APIs, TypeScript declarations, explicit lifecycle/errors, Linux prebuild convention, pack audit/smoke — not published). Phase 5 (2026-12-19) added Node Web Streams adapters and offline WAV conversion on top of the async handle (see "Web Streams adapters" and "Offline WAV conversion" below), plus an offline benchmark script and a runnable conversion example; verification remains synthetic-embedding only — no authorized real-Skye fixture is available to this repo (see ROADMAP "Phase 5 pass"). Phase 6 (2026-12-19) added the Python equivalents — a `chelsea_core` package with synchronous iterable streaming, an asyncio adapter, and offline WAV conversion over the same ctypes/C ABI (see "Python package" below and ROADMAP "Phase 6 pass"); verification likewise remains synthetic-embedding only. No model weights or voice embeddings are bundled — private Fortune (and any Flamingo pack) is never copied or exposed by tests/bindings. No project license has been selected yet — do not publish until the audit below is resolved.
+Early development. The engine has been renamed Voracle → Chelsea (project, `libchelsea`, C ABI `chelsea_*`/`chelsea_audio_*`, headers `chelsea.h`/`chelsea_audio.h`/`chelsea_nr.h`, `chelsea-cli`, `chelsea_node.node`, Node `Chelsea` class, CMake options `CHELSEA_BUILD_*`, env vars `CHELSEA_START_BLOCK`/`CHELSEA_CROSSFADE_MS`, C++ namespace `chelsea::`); inference/DSP behavior is unchanged (see validation below). Phase 2 stabilized the C ABI as **versioned ABI v1** (`CHELSEA_ABI_VERSION_*` / `chelsea_abi_version()`), documented ownership/error/lifecycle/thread-safety contracts in the headers, and added a per-handle **embedding registry** (`register/exists/count/list/get/selected/select/remove`) with dimension + finite-value validation, plus Python (ctypes) and Kotlin/JNI bindings with the same semantics (see "C ABI" and "Bindings" below). Phase 3 turned the Node binding into a standalone local npm package **`chelsea-core`** (repo root; async + sync APIs, TypeScript declarations, explicit lifecycle/errors, Linux prebuild convention, pack audit/smoke — not published). Phase 5 (2026-12-19) added Node Web Streams adapters and offline WAV conversion on top of the async handle (see "Web Streams adapters" and "Offline WAV conversion" below), plus an offline benchmark script and a runnable conversion example; verification at that point remained synthetic-embedding only (see ROADMAP "Phase 5 pass"). Phase 6 (2026-12-19) added the Python equivalents — a `chelsea_core` package with synchronous iterable streaming, an asyncio adapter, and offline WAV conversion over the same ctypes/C ABI (see "Python package" below and ROADMAP "Phase 6 pass"). Phase 7 (2026-12-19) located the legitimate local MeanVC2 Skye embedding (public Voracle v1.0.1 APK extraction, hash-pinned in the public catalogs — see docs/embeddings.md "Provenance") and added a shared optional embedding catalog/loader for C++/Node/Python/Kotlin (ABI 1.1); the fixture was used for local inference/listening checks only and is NOT bundled (its redistribution licence is unreviewed — see docs/embeddings.md). No model weights or voice embeddings are bundled — private Fortune (and any Flamingo pack) is never copied or exposed by tests/bindings. No project license has been selected yet — do not publish until the audit below is resolved.
 
 ### Building (Linux, verified 2026-12-18)
 
@@ -36,7 +36,7 @@ Headers `chelsea.h` (low-level engine) and `chelsea_audio.h` (48 kHz pipeline) a
 - **Ownership:** create/set-target/register copy embedding data; process/flush outputs are borrowed (valid until the next call on the same handle); destroy is NULL-safe.
 - **Thread safety:** one handle per thread at a time; distinct handles may run concurrently (registry locks internally).
 - **Embedding dimension:** `chelsea_embedding_dim()` (256 for the current model pack, from the `gtm`/`dit` `{1,256}` inputs) — no longer a hard-coded literal at call sites.
-- **Registry:** `register` (copy, `overwrite` flag), `exists`, `count`, `list` (two-call, sorted, newline-separated), `get`, `selected`, `select` (copies into the engine + resets), `remove` (selected entry rejected with `CHELSEA_ERR_INVALID_STATE` until another embedding/direct target is loaded). The direct `chelsea_set_target`/`chelsea_audio_target` APIs are kept and clear the recorded selection.
+- **Registry:** `register` (copy, `overwrite` flag), `exists`, `count`, `list` (two-call, sorted, newline-separated), `get`, `selected`, `select` (copies into the engine + resets), `remove` (selected entry rejected with `CHELSEA_ERR_INVALID_STATE` until another embedding/direct target is loaded). The direct `chelsea_set_target`/`chelsea_audio_target` APIs are kept and clear the recorded selection. Phase 7 (ABI 1.1, additive) adds optional **embedding files**: `chelsea_embedding_load_file` / `chelsea_embedding_inspect_file` (handle-independent; `.f32` raw f32le or restricted `.npy`, 1 MiB cap, exact dim + finite + optional SHA-256 pin) and `chelsea_embedding_register_file` / `chelsea_audio_embedding_register_file` — see "Optional embedding catalogs" below and `docs/embeddings.md`.
 
 Minimal C example (`include/chelsea/` installed headers): see `engine/examples/sdk_smoke.c` (create → process 960-sample frames → finish → destroy), plus `engine/tests/test_registry.c` for the full registry lifecycle.
 
@@ -154,6 +154,24 @@ CHELSEA_TEST_MODELS=/path/to/models python3 python/scripts/benchmark_offline.py 
 python3 python/examples/stream_demo.py   # fake-handle demo, no models/library needed
 ```
 
+### Optional embedding catalogs (phase 7)
+
+Chelsea bundles no voice embeddings. Applications may register
+user-supplied 256-float MeanVC2 embeddings from files through one
+shared format and validation rule set (exact dimension, finite
+values, 1 MiB cap, optional SHA-256 pin, `engine: "meanvc2"` entries
+only — Beatrice/Flamingo weights are a different embedding space and
+are rejected). The full spec, JSON manifest schema, per-language APIs
+(C ABI 1.1, Node `registerEmbeddingFile` + `loadEmbeddingCatalog`,
+Python `register_embedding_file` + `load_embedding_catalog`, Kotlin
+`registerEmbeddingFile` + `EmbeddingCatalog.kt`), provenance/rights
+audit, and the local Skye verification are in
+[`docs/embeddings.md`](docs/embeddings.md). In short: catalogs are
+JSON manifests referencing your own `.f32`/`.npy` files; everything
+is validated before anything is registered; tests and CI use
+generated synthetic fixtures only, and private embeddings (e.g.
+Fortune) must never be committed or passed off as fixtures.
+
 ### Benchmark and example
 
 ```sh
@@ -163,7 +181,7 @@ node examples/convert-wav-to-skye.cjs --models DIR --input in.wav --out out.wav 
 
 `scripts/benchmark-offline.cjs` times `convertWav` (depths 1 and 16), the sequential async frame API, and the sync frame API separately from init and IO (medians of 3), checks output parity across paths, and reports RTF per its documented definitions. Measured 2026-12-19 on this host (2 s synthetic noise, public-model staging, synthetic embedding): `convertWav` depth 1 RTF 0.538, depth 16 RTF 0.564 (outputs identical to depth 1), async sequential frames RTF 0.949 and sync frames 0.795 (both vs input seconds); async-sequential vs sync frame overhead 19.4%. These are local measurements only.
 
-`examples/convert-wav-to-skye.cjs` converts a WAV (e.g. a properly licensed public-corpus sample such as LibriSpeech, CC BY 4.0) to a user-supplied target: `--models` and `--embedding` (a `.npy` float32 `(256,)` file or raw f32le of exactly 256 values that you are authorized to use) are supplied by you; nothing voice-specific is bundled, and a private/unreviewed Flamingo pack must never be passed off here. Without `--embedding` the example falls back to the deterministic **synthetic test embedding** and labels the run loudly (`SYNTHETIC TEST … NOT Skye`) — as of phase 5 no authorized Chelsea-native Skye fixture is available to this repo, so verification is synthetic-labelled only (a synthetic run on 2026-12-19 converted 0.5 s in → 1.43 s out at RTF 0.649, mechanics only). Beatrice's `skye.f32` lives in a different embedding space and is not used.
+`examples/convert-wav-to-skye.cjs` converts a WAV (e.g. a properly licensed public-corpus sample such as LibriSpeech, CC BY 4.0) to a user-supplied target: `--models` and `--embedding` (a `.npy` float32 `(256,)` file or raw f32le of exactly 256 values that you are authorized to use) are supplied by you; nothing voice-specific is bundled, and a private/unreviewed Flamingo pack must never be passed off here. Without `--embedding` the example falls back to the deterministic **synthetic test embedding** and labels the run loudly (`SYNTHETIC TEST … NOT Skye`). Phase 7 verified a real local run with the legitimate MeanVC2 `skye.f32` (public Voracle v1.0.1 APK extraction; LibriSpeech CC BY 4.0 input; Node/Python outputs byte-identical, RTF 0.54–0.67 — see docs/embeddings.md) — that fixture is local-only and never bundled. The unrelated Beatrice "skye" voice (a speaker index in the Beatrice/Flamingo pack) is a different embedding space and is not used.
 
 ### Binary loading and platform conventions
 

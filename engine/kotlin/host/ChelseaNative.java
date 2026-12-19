@@ -35,6 +35,10 @@ public final class ChelseaNative {
     public static native String nativeSelectedEmbedding(long handle);
     public static native int nativeRemoveEmbedding(long handle, String name);
     public static native int nativeSelectEmbedding(long handle, String name);
+    public static native int nativeRegisterEmbeddingFile(
+        long handle, String name, String path, String sha256, boolean overwrite);
+    public static native float[] nativeLoadEmbeddingFile(String path);
+    public static native String[] nativeInspectEmbeddingFile(String path);
 
     private ChelseaNative() {}
 }

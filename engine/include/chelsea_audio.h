@@ -71,6 +71,12 @@ int chelsea_audio_embedding_selected(chelsea_audio_handle* h, char* buffer, size
 int chelsea_audio_embedding_remove(chelsea_audio_handle* h, const char* name);
 int chelsea_audio_embedding_select(chelsea_audio_handle* h, const char* name);
 
+/* Load an embedding file (.f32 raw f32le or restricted .npy; see
+ * chelsea.h) and register it under `name`. expected_sha256 may be
+ * NULL/"" or a 64-char lowercase hex pin. Same rules as
+ * chelsea_audio_embedding_register. */
+int chelsea_audio_embedding_register_file(chelsea_audio_handle* h, const char* name, const char* path, const char* expected_sha256, int overwrite);
+
 #ifdef __cplusplus
 }
 #endif

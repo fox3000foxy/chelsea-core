@@ -297,6 +297,16 @@ class ChelseaAudio:
         lib.chelsea_audio_embedding_remove.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         lib.chelsea_audio_embedding_select.restype = ctypes.c_int
         lib.chelsea_audio_embedding_select.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        # Phase 7: file-based registration (chelsea_audio_embedding_register_file).
+        # Older libraries without the additive ABI 1.1 symbol fail loudly
+        # in register_embedding_file instead of at handle setup.
+        _reg_file = getattr(lib, "chelsea_audio_embedding_register_file", None)
+        if _reg_file is not None:
+            _reg_file.restype = ctypes.c_int
+            _reg_file.argtypes = [
+                ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p,
+                ctypes.c_char_p, ctypes.c_int,
+            ]
 
     # -- helpers -----------------------------------------------------------
     def _error(self) -> str:
@@ -493,3 +503,40 @@ class ChelseaAudio:
         self._ensure_open()
         self._check(self._lib.chelsea_audio_embedding_select(
             self.handle, name.encode("utf-8")))
+
+    def register_embedding_file(
+        self,
+        name: str,
+        path: str | os.PathLike,
+        sha256: str | None = None,
+        overwrite: bool = False,
+    ) -> None:
+        """Load an embedding file and register it under ``name``.
+
+        The shared C++ core loader validates the file from disk
+        (raw ``.f32`` f32le or restricted ``.npy``, exact dimension,
+        finite values, optional 64-hex ``sha256`` pin) — see
+        ``docs/embeddings.md``. ``name`` must be a catalog-style id
+        (``[a-z0-9][a-z0-9._-]{0,63}``). Failures never mutate the
+        registry. No voice assets are bundled by Chelsea.
+        """
+        self._ensure_open()
+        if not name:
+            raise ChelseaError(
+                CHELSEA_ERR_INVALID_ARGUMENT,
+                "Embedding name must be a non-empty string",
+            )
+        fn = getattr(self._lib, "chelsea_audio_embedding_register_file", None)
+        if fn is None:
+            raise ChelseaError(
+                CHELSEA_ERR_INTERNAL,
+                "libchelsea predates ABI 1.1 (no chelsea_audio_embedding_register_file); "
+                "rebuild libchelsea or use register_embedding with load_embedding_file()",
+            )
+        self._check(fn(
+            self.handle,
+            str(name).encode("utf-8"),
+            str(path).encode("utf-8"),
+            sha256.encode("ascii") if sha256 else None,
+            1 if overwrite else 0,
+        ))

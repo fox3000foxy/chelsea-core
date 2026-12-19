@@ -286,4 +286,49 @@ Java_chelsea_ChelseaNative_nativeSelectEmbedding(
     return chelsea_audio_embedding_select(as_handle(handle), n.c_str());
 }
 
+JNIEXPORT jint JNICALL
+Java_chelsea_ChelseaNative_nativeRegisterEmbeddingFile(
+    JNIEnv* env, jclass, jlong handle, jstring name, jstring path,
+    jstring sha256, jboolean overwrite
+) {
+    std::string n = from_jstring(env, name);
+    std::string p = from_jstring(env, path);
+    std::string sha = sha256 ? from_jstring(env, sha256) : "";
+    return chelsea_audio_embedding_register_file(
+        as_handle(handle), n.c_str(), p.c_str(),
+        sha.empty() ? nullptr : sha.c_str(), overwrite ? 1 : 0);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_chelsea_ChelseaNative_nativeLoadEmbeddingFile(
+    JNIEnv* env, jclass, jstring path
+) {
+    std::string p = from_jstring(env, path);
+    std::vector<float> values(chelsea_embedding_dim());
+    size_t required = 0;
+    int rc = chelsea_embedding_load_file(p.c_str(), values.data(), values.size(), &required);
+    check_rc(env, rc);
+    if (rc != CHELSEA_OK) return nullptr;
+    return to_float_array(env, values.data(), values.size());
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_chelsea_ChelseaNative_nativeInspectEmbeddingFile(
+    JNIEnv* env, jclass, jstring path
+) {
+    std::string p = from_jstring(env, path);
+    char sha[65];
+    size_t dim = 0, bytes = 0;
+    int rc = chelsea_embedding_inspect_file(p.c_str(), sha, sizeof(sha), &dim, &bytes);
+    check_rc(env, rc);
+    if (rc != CHELSEA_OK) return nullptr;
+    jclass string_class = env->FindClass("java/lang/String");
+    jobjectArray out = env->NewObjectArray(3, string_class, nullptr);
+    if (!out) return nullptr;
+    env->SetObjectArrayElement(out, 0, env->NewStringUTF(sha));
+    env->SetObjectArrayElement(out, 1, env->NewStringUTF(std::to_string(dim).c_str()));
+    env->SetObjectArrayElement(out, 2, env->NewStringUTF(std::to_string(bytes).c_str()));
+    return out;
+}
+
 } // extern "C"

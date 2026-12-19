@@ -53,6 +53,14 @@ object ChelseaNative {
     @JvmStatic external fun nativeSelectedEmbedding(handle: Long): String
     @JvmStatic external fun nativeRemoveEmbedding(handle: Long, name: String): Int
     @JvmStatic external fun nativeSelectEmbedding(handle: Long, name: String): Int
+
+    // Optional embedding files (phase 7; shared C++ loader).
+    @JvmStatic external fun nativeRegisterEmbeddingFile(
+        handle: Long, name: String, path: String, sha256: String?, overwrite: Boolean,
+    ): Int
+    @JvmStatic external fun nativeLoadEmbeddingFile(path: String): FloatArray
+    /** @return [sha256, dim, bytes] as strings. */
+    @JvmStatic external fun nativeInspectEmbeddingFile(path: String): Array<String>?
 }
 
 /** Numeric codes mirroring `CHELSEA_ERR_*` in chelsea.h. */
@@ -210,6 +218,23 @@ class ChelseaAudio(models: String, target: FloatArray) : AutoCloseable {
     fun selectEmbedding(name: String) {
         ensureOpen()
         check(ChelseaNative.nativeSelectEmbedding(handle, name))
+    }
+
+    /**
+     * Load an embedding file (.f32 raw f32le or restricted .npy) from
+     * disk and register it under [name]. The native core validates
+     * dimension, finiteness, and the optional [sha256] pin (64
+     * lowercase hex). [name] must be a catalog-style id. See
+     * `docs/embeddings.md`; no voice assets are bundled.
+     */
+    fun registerEmbeddingFile(
+        name: String,
+        path: String,
+        sha256: String? = null,
+        overwrite: Boolean = false,
+    ) {
+        ensureOpen()
+        check(ChelseaNative.nativeRegisterEmbeddingFile(handle, name, path, sha256, overwrite))
     }
 }
 

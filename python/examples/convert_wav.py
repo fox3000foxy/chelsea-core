@@ -18,11 +18,14 @@ voice-specific is supplied by YOU -- nothing is bundled:
 
 If --embedding is omitted, the example falls back to the deterministic
 SYNTHETIC test embedding and labels the run loudly: the output is a
-mechanics test, NOT a real target voice. (As of phase 6 no authorized
-Chelsea-native Skye fixture is available to this repo -- Beatrice's
-skye.f32 lives in a different embedding space and must not be passed
-off as a Chelsea Skye embedding -- so verification stays
-synthetic-labelled until you supply a legitimate one.)
+mechanics test, NOT a real target voice. (Phase 7 located a
+legitimate LOCAL MeanVC2 Skye fixture -- the public Voracle v1.0.1
+APK extraction, hash-pinned in the public catalogs; see
+docs/embeddings.md "Provenance". It is used for local listening
+checks only and is NOT bundled: supply your own authorized copy
+here. Note the unrelated Beatrice "skye" voice (a speaker index in
+the Beatrice/Flamingo pack) is a different embedding space and must
+never be passed off as this MeanVC2 embedding.)
 
 Usage:
     python3 examples/convert_wav.py \

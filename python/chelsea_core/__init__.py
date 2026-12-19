@@ -18,6 +18,11 @@ DSP/ONNX work. This package is the Python equivalent of the Node
   :func:`convert_wav`, :func:`convert_wav_async` (PCM 8/16/24/32 and
   float 32/64 input, mono/stereo-averaged, 8-192 kHz linear-resampled
   to 48 kHz; ``pcm16``/``float32`` 48 kHz mono output).
+- Optional embedding catalog (phase 7): :func:`parse_embedding_catalog`,
+  :func:`load_embedding_file`, :func:`inspect_embedding_file`,
+  :func:`load_embedding_catalog` (+ async variant) over user-supplied
+  ``.f32``/``.npy`` files; no voice assets are bundled. See
+  ``docs/embeddings.md``.
 
 All errors are :class:`ChelseaError` with a numeric ``code``
 mirroring ``CHELSEA_ERR_*`` and an ``error_name`` label. No
@@ -57,6 +62,18 @@ from .async_adapter import (
     astream_pcm,
     astream_samples,
     convert_wav_async,
+)
+from .embeddings import (
+    EmbeddingCatalog,
+    EmbeddingCatalogEntry,
+    EmbeddingFileInfo,
+    LoadedEmbedding,
+    RegisteredEmbeddingSummary,
+    inspect_embedding_file,
+    load_embedding_catalog,
+    load_embedding_catalog_async,
+    load_embedding_file,
+    parse_embedding_catalog,
 )
 from .stream import (
     FinalFramePolicy,
@@ -126,4 +143,14 @@ __all__ = [
     "decode_wav",
     "encode_wav",
     "convert_wav",
+    "EmbeddingCatalog",
+    "EmbeddingCatalogEntry",
+    "EmbeddingFileInfo",
+    "LoadedEmbedding",
+    "RegisteredEmbeddingSummary",
+    "parse_embedding_catalog",
+    "load_embedding_file",
+    "inspect_embedding_file",
+    "load_embedding_catalog",
+    "load_embedding_catalog_async",
 ]

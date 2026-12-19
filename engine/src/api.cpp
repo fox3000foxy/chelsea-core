@@ -1,8 +1,10 @@
 #include "chelsea.h"
+#include "embedding_catalog.hpp"
 #include "embedding_registry.hpp"
 #include "engine.hpp"
 
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <string>
 #include <vector>
@@ -304,6 +306,75 @@ int chelsea_embedding_select(
         handle->engine.set_target(values);
         handle->registry.set_selected(name);
         handle->output.clear();
+    });
+}
+
+int chelsea_embedding_load_file(
+    const char* path,
+    float* values_out,
+    size_t dim_out,
+    size_t* dim_required
+) {
+    return protect([&] {
+        if (dim_required)
+            *dim_required = kSpeakerEmbeddingDim;
+        require(path, "Embedding file path must not be null");
+        if (values_out && dim_out != kSpeakerEmbeddingDim)
+            fail(
+                CHELSEA_ERR_INVALID_ARGUMENT,
+                "Output dimension mismatch: got " +
+                    std::to_string(dim_out) + ", expected " +
+                    std::to_string(kSpeakerEmbeddingDim));
+        auto values = chelsea_abi::load_embedding_file(
+            path, kSpeakerEmbeddingDim);
+        if (values_out)
+            for (size_t i = 0; i < kSpeakerEmbeddingDim; ++i)
+                values_out[i] = values[i];
+    });
+}
+
+int chelsea_embedding_inspect_file(
+    const char* path,
+    char* sha256_out,
+    size_t sha256_capacity,
+    size_t* dim_out,
+    size_t* bytes_out
+) {
+    return protect([&] {
+        require(path, "Embedding file path must not be null");
+        if (sha256_out && sha256_capacity < 65)
+            fail(
+                CHELSEA_ERR_INVALID_ARGUMENT,
+                "sha256 output buffer too small (need 65 bytes)");
+        auto info = chelsea_abi::inspect_embedding_file(
+            path, kSpeakerEmbeddingDim);
+        if (dim_out)
+            *dim_out = info.dim;
+        if (bytes_out)
+            *bytes_out = info.bytes;
+        if (sha256_out) {
+            std::memcpy(sha256_out, info.sha256.c_str(), 65);
+        }
+    });
+}
+
+int chelsea_embedding_register_file(
+    chelsea_handle* handle,
+    const char* name,
+    const char* path,
+    const char* expected_sha256,
+    int overwrite
+) {
+    return protect([&] {
+        require(handle);
+        require(path, "Embedding file path must not be null");
+        chelsea_abi::EmbeddingCatalogEntry entry;
+        entry.id = name ? name : "";
+        entry.file = path;
+        entry.sha256 = expected_sha256 ? expected_sha256 : "";
+        entry.dim = kSpeakerEmbeddingDim;
+        chelsea_abi::register_embedding_file(
+            handle->registry, entry, overwrite != 0);
     });
 }
 

@@ -51,7 +51,7 @@ extern "C" {
 
 /* ABI version. */
 #define CHELSEA_ABI_VERSION_MAJOR 1
-#define CHELSEA_ABI_VERSION_MINOR 0
+#define CHELSEA_ABI_VERSION_MINOR 1
 #define CHELSEA_ABI_VERSION_PATCH 0
 
 /* Error codes returned by int-returning chelsea_* functions. */
@@ -201,6 +201,52 @@ int chelsea_embedding_remove(
 int chelsea_embedding_select(
     chelsea_handle* handle,
     const char* name
+);
+
+/*
+ * ---------------- Optional embedding files / catalog ----------------
+ * Load a user-supplied embedding FILE (raw little-endian float32
+ * ".f32" of exactly chelsea_embedding_dim()*4 bytes, or ".npy" v1/v2
+ * with descr '<f4', fortran_order False, shape (dim,) or (1, dim)).
+ * Files are size-capped at 1 MiB and must be fully finite. No voice
+ * assets are bundled by Chelsea; see docs/embeddings.md for the
+ * catalog manifest format and rights rules. Handle-independent.
+ */
+
+/* Load + validate `path` into values_out. Two-call convention: when
+ * values_out is NULL the file is still fully validated and OK is
+ * returned; *dim_required (if non-NULL) always receives
+ * chelsea_embedding_dim(). A non-NULL values_out requires
+ * dim_out == chelsea_embedding_dim(). */
+int chelsea_embedding_load_file(
+    const char* path,
+    float* values_out,
+    size_t dim_out,
+    size_t* dim_required
+);
+
+/* Inspect `path` (parse + finite check) without copying values.
+ * sha256_out (if non-NULL) needs sha256_capacity >= 65 and receives
+ * the lowercase hex SHA-256 of the whole file plus NUL. dim_out /
+ * bytes_out are optional out-parameters. */
+int chelsea_embedding_inspect_file(
+    const char* path,
+    char* sha256_out,
+    size_t sha256_capacity,
+    size_t* dim_out,
+    size_t* bytes_out
+);
+
+/* Validate + load `path` and register it under `name` in this handle.
+ * expected_sha256 may be NULL/"" (unpinned) or a 64-char lowercase hex
+ * pin that must match the file bytes. Same duplicate/overwrite rules
+ * as chelsea_embedding_register; failures never mutate the registry. */
+int chelsea_embedding_register_file(
+    chelsea_handle* handle,
+    const char* name,
+    const char* path,
+    const char* expected_sha256,
+    int overwrite
 );
 
 /*
